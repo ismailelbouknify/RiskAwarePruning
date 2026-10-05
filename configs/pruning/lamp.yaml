@@ -1,0 +1,7 @@
+method: LAMP
+mode: masking
+selection_budget: parameter_matched
+scoring: layer_adaptive_magnitude
+keep_at_least_one_group_per_module: true
+min_groups_per_module: 2
+note: weights_masked_or_zeroed_without_physical_parameter_removal

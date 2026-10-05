@@ -1,0 +1,7 @@
+method: DepGraph
+mode: structural
+library: torch_pruning
+importance: magnitude_l2
+global_pruning: false
+preflight: forward_shape_and_finiteness_validated
+note: structural_pruning_with_physical_parameter_removal

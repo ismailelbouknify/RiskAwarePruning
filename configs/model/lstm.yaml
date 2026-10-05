@@ -1,0 +1,13 @@
+name: lstm
+adapter: riskaware_pruning.models.lstm.LSTMAdapter
+lookback: 60
+prediction_length: 5
+pred_len: 5
+input_dim: null
+output_dim: 1
+features: MS
+hidden_dim: 64
+num_layers: 2
+dropout: 0.1
+aggregate_output: sum
+aggregate_steps: 5

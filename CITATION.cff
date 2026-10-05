@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+type: software
+title: "RiskAwarePruning: Risk-Aware Structured Pruning of Deep Financial Forecasting Models"
+abstract: >-
+  Code for RiskAwareTaylor, a one-shot structured pruning criterion that protects network groups
+  carrying financial-risk information not captured by predictive Taylor importance, together with
+  the Random, Magnitude, LAMP and Taylor baselines and the experiment pipeline for seven
+  forecasting architectures on S&P 500 and BTC-USD daily data.
+authors:
+  - family-names: "Elbouknify"
+    given-names: "Ismail"
+  - family-names: "Machado"
+    given-names: "Marcos R."
+  - family-names: "Iannario"
+    given-names: "Maria"
+version: "1.0.0"
+date-released: "2026-10-05"
+license: MIT
+repository-code: "https://github.com/ismailelbouknify/RiskAwarePruning"
+keywords:
+  - structured pruning
+  - financial forecasting
+  - risk-aware pruning
+  - Taylor importance
+  - time series

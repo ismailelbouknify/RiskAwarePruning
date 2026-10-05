@@ -1,0 +1,24 @@
+name: informer
+adapter: riskaware_pruning.models.informer.InformerAdapter
+tslib_class: models.Informer.Model
+task_name: long_term_forecast
+lookback: 60
+prediction_length: 1
+label_len: 0
+input_dim: null
+output_dim: 1
+tslib:
+  # TSLib long_term_forecast ECL Informer 96-step setting, adapted to scalar pred_len.
+  data: custom
+  features: MS
+  d_model: 512
+  d_ff: 2048
+  e_layers: 2
+  d_layers: 1
+  n_heads: 8
+  factor: 3
+  dropout: 0.1
+  embed: timeF
+  freq: d
+  activation: gelu
+  distil: true

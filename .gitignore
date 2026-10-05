@@ -1,0 +1,38 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+build/
+dist/
+.eggs/
+.venv/
+venv/
+.env
+
+# Tests / tooling
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Editors / notebooks
+.ipynb_checkpoints/
+.idea/
+.vscode/
+*.swp
+
+# External checkout (clone separately; see README.md)
+external/
+
+# Generated data and experiment outputs (keep placeholders)
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+outputs/*
+!outputs/.gitkeep
+jobs/
+logs/
+*.log
+emissions.csv

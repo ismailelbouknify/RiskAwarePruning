@@ -1,0 +1,33 @@
+dataset_name: yahoo_finance_daily
+source: yahoo_finance
+tickers:
+  - ^GSPC
+  - BTC-USD
+start: "2015-01-01"
+end: "2025-12-31"
+interval: 1d
+raw_dir: data/raw
+processed_dir: data/processed
+lookback: 60
+target:
+  horizon: 5
+  column: target_log_return_h5
+features:
+  price_column: auto
+  short_return_windows:
+    - 5
+    - 10
+  medium_return_windows:
+    - 20
+    - 60
+  rolling_volatility_window: 20
+splits:
+  train:
+    start: "2015-01-01"
+    end: "2018-12-31"
+  val:
+    start: "2019-01-01"
+    end: "2021-12-31"
+  test:
+    start: "2022-01-01"
+    end: "2025-12-31"

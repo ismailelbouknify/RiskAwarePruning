@@ -1,0 +1,25 @@
+run_name: null
+seed: 2021
+device: auto
+data:
+  config: configs/data/yfinance.yaml
+  dataset_name: sp500
+  processed_path: data/processed/yahoo_finance_daily_^GSPC_processed.csv
+  lookback: 60
+  target_column: target_log_return_h5
+model:
+  name: timemixer
+  config: configs/model/timemixer.yaml
+training:
+  epochs: 10
+  batch_size: 32
+  learning_rate: 0.0001
+  weight_decay: 0.0
+  num_workers: 10
+  loss: MSE
+  lradj: type1
+  itr: 1
+  use_amp: false
+  save_best_metric: val_mse
+outputs:
+  checkpoint_root: outputs/checkpoints

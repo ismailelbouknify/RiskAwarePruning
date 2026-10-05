@@ -1,0 +1,60 @@
+method: risk_aware_taylor
+display_name: RiskAwareTaylor
+mode: masking
+selection_budget: parameter_matched
+allow_budget_overshoot: false
+max_budget_overshoot_fraction: 0.02
+
+calibration_split: val  # never the test split: pruning scores must not see test data
+calibration_batches: 32  # drop to 16 if memory is an issue
+
+score_type: unique_risk_aware_abs_weight_times_gradient
+score_normalization: rank
+
+# Protective unique-risk aggregation (the point of V3): protect groups that
+# Taylor already protects OR that carry risk importance Taylor does NOT
+# capture. Never a weighted average.
+#   S_risk_raw    = max(S_stress, S_downside, S_pnl)
+#   S_unique_risk = orthogonalization of S_risk_raw against S_pred
+#   S_final       = max(S_pred, lambda_unique_risk * S_unique_risk_norm)
+aggregation: protective_unique_risk_max
+
+# Orthogonalization of the raw risk rank against the predictive rank:
+#   difference: S_unique_risk = max(0, S_risk_raw - S_pred)   [default]
+#   residual:   S_unique_risk = max(0, residual of OLS fit S_risk_raw ~ S_pred)
+orthogonalization: difference
+
+# Stress regime: rolling std of the calibration target over volatility_window
+# observations, stress where it reaches the stress_percentile percentile.
+volatility_window: 20
+stress_percentile: 80
+lambda_stress: 2.0
+
+# Downside tail: worst downside_quantile fraction of calibration returns
+# (not every negative return, so tiny noisy negatives don't count).
+downside_quantile: 0.20
+lambda_downside: 2.0
+
+# Component ablation flags (the RiskAwareTaylor-*Only/-Full method variants
+# override these in code; the base method reads them from here).
+use_stress: true
+use_downside_tail: true
+use_pnl_downside: true
+
+# Differentiable downside-PnL proxy: mean(relu(-tanh(k_position * y_hat) * y)^2).
+k_position: 25.0
+
+lambda_unique_risk: 1.0
+
+# Protection is enforced by the shared group system: only Linear/Conv/RNN
+# modules are enumerated (norm and embedding layers are never candidates) and
+# min_groups_per_module: 2 excludes single-output prediction heads.
+protect_output_head: true
+protect_norm_layers: true
+protect_embedding_layers: true
+keep_at_least_one_group_per_module: true
+min_groups_per_module: 2
+
+structural_pruning_applied: false
+parameter_reduction: 0
+note: weights_masked_or_zeroed_without_physical_parameter_removal

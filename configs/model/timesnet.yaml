@@ -1,0 +1,27 @@
+name: timesnet
+adapter: riskaware_pruning.models.timesnet.TimesNetAdapter
+tslib_class: models.TimesNet.Model
+task_name: long_term_forecast
+lookback: 60
+prediction_length: 1
+label_len: 0
+input_dim: null
+output_dim: 1
+# TSLib TimesNet de-normalizes per input-channel; use multivariate `c_out` and learn a scalar head.
+tslib_c_out: enc_in
+output_head: linear
+tslib:
+  # TSLib long_term_forecast Exchange TimesNet 96-step setting, adapted to scalar pred_len.
+  data: custom
+  features: MS
+  d_model: 64
+  d_ff: 64
+  e_layers: 2
+  d_layers: 1
+  factor: 3
+  n_heads: 8
+  dropout: 0.1
+  embed: timeF
+  freq: d
+  top_k: 5
+  num_kernels: 6

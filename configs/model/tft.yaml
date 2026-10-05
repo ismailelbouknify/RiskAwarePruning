@@ -1,0 +1,26 @@
+name: tft
+adapter: riskaware_pruning.models.tft.TFTAdapter
+tslib_class: models.TemporalFusionTransformer.Model
+task_name: long_term_forecast
+lookback: 60
+prediction_length: 1
+label_len: 0
+input_dim: null
+output_dim: 1
+# TFT de-normalizes per input-channel; use multivariate `c_out` and learn a scalar head.
+tslib_c_out: enc_in
+output_head: linear
+tslib:
+  # Use the generic custom-data path so TFT treats every encoder feature as observed input.
+  data: custom
+  features: MS
+  d_model: 512
+  d_ff: 2048
+  e_layers: 2
+  d_layers: 1
+  n_heads: 8
+  factor: 1
+  dropout: 0.1
+  embed: timeF
+  freq: d
+  activation: gelu

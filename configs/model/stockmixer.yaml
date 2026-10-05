@@ -1,0 +1,18 @@
+name: stockmixer
+adapter: riskaware_pruning.models.stockmixer.StockMixerAdapter
+lookback: 60
+prediction_length: 5
+pred_len: 5
+input_dim: null
+output_dim: 1
+features: MS
+hidden_dim: 64
+temporal_hidden_dim: 128
+mixer_hidden_dim: 128
+head_hidden_dim: 128
+num_blocks: 3
+dropout: 0.1
+aggregate_output: sum
+aggregate_steps: 5
+# StockMixer-single-series-adapted: temporal and feature mixing are retained,
+# while cross-stock mixing is intentionally disabled for single-series datasets.
