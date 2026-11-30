@@ -25,7 +25,6 @@ Example:
 
 from __future__ import annotations
 
-import argparse
 import hashlib
 import json
 import math
@@ -41,6 +40,8 @@ import numpy as np
 import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 if str(PROJECT_ROOT / 'src') not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / 'src'))
 
@@ -222,7 +223,7 @@ def validation_report(runs: pd.DataFrame) -> tuple[str, int]:
     """Per-run protocol checks; returns (report text, number of failed checks)."""
     import torch
 
-    from riskaware_pruning.pruning.risk_aware_taylor import DEFAULTS
+    from riskaware_pruning.pruning.risk_aware_taylor_v3 import DEFAULTS
     from riskaware_pruning.pruning.registry import load_method_config
 
     failures: list[str] = []
@@ -329,7 +330,7 @@ def validation_report(runs: pd.DataFrame) -> tuple[str, int]:
     lines.append('[10] Metric / evaluation code unchanged (not modified by this experiment)')
     reused_time = datetime(2026, 9, 21, tzinfo=timezone.utc)
     for rel in ['src/riskaware_pruning/training/metrics.py', 'src/riskaware_pruning/evaluation/evaluate.py', 'src/riskaware_pruning/pruning/pipeline.py',
-                'src/riskaware_pruning/pruning/methods.py', 'src/riskaware_pruning/pruning/risk_aware_taylor.py', 'src/riskaware_pruning/pruning/groups.py',
+                'src/riskaware_pruning/pruning/methods.py', 'src/riskaware_pruning/pruning/risk_aware_taylor_v3.py', 'src/riskaware_pruning/pruning/groups.py',
                 'src/riskaware_pruning/data/datasets.py', 'src/riskaware_pruning/data/splits.py', 'configs/pruning/risk_aware_taylor.yaml',
                 'configs/pruning/taylor.yaml', 'configs/pruning/magnitude.yaml']:
         p = PROJECT_ROOT / rel
@@ -354,7 +355,7 @@ def validation_report(runs: pd.DataFrame) -> tuple[str, int]:
         and np.allclose(rat['downside_quantile'], 0.2) and np.allclose(rat['lambda_unique_risk'], 1.0)
         and rat[['use_stress', 'use_downside_tail', 'use_pnl_downside']].astype(str).eq('True').all().all()
     )
-    lines.append('  resolved config: ' + ', '.join(f'{k}={cfg[k]}' for k in paper))
+    lines.append(f'  resolved config: ' + ', '.join(f'{k}={cfg[k]}' for k in paper))
     lines.append(f'  config matches paper: {cfg_ok}; every RiskAwareTaylor run row matches: {row_ok} '
                  f'-> {"PASS" if cfg_ok and row_ok else "FAIL"}')
     if not (cfg_ok and row_ok):
@@ -545,5 +546,4 @@ def main() -> int:
 
 
 if __name__ == '__main__':
-    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args()
     raise SystemExit(main())

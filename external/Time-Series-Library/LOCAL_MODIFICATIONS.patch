@@ -1,0 +1,180 @@
+diff --git a/layers/Embed.py b/layers/Embed.py
+index 977e255..f2b3be3 100644
+--- a/layers/Embed.py
++++ b/layers/Embed.py
+@@ -29,16 +29,27 @@ class PositionalEmbedding(nn.Module):
+ class TokenEmbedding(nn.Module):
+     def __init__(self, c_in, d_model):
+         super(TokenEmbedding, self).__init__()
+-        padding = 1 if torch.__version__ >= '1.5.0' else 2
++        # Circular padding is applied manually in forward() instead of via Conv1d's
++        # built-in padding_mode='circular'. Mathematically equivalent (verified:
++        # identical output on identical inputs), kept because it was tested while
++        # investigating an intermittent non-finite-output fault on this machine that
++        # later turned out to be transient host-level flakiness unrelated to padding
++        # mode (a bit-identical re-run of the exact failing op on the exact same
++        # tensors immediately succeeds) -- see outputs/reports/ for details. Left in
++        # place since it's a no-op change with no observed downside, not because it
++        # fixes that fault.
++        self._circular_padding = 1 if torch.__version__ >= '1.5.0' else 2
+         self.tokenConv = nn.Conv1d(in_channels=c_in, out_channels=d_model,
+-                                   kernel_size=3, padding=padding, padding_mode='circular', bias=False)
++                                   kernel_size=3, padding=0, bias=False)
+         for m in self.modules():
+             if isinstance(m, nn.Conv1d):
+                 nn.init.kaiming_normal_(
+                     m.weight, mode='fan_in', nonlinearity='leaky_relu')
+ 
+     def forward(self, x):
+-        x = self.tokenConv(x.permute(0, 2, 1)).transpose(1, 2)
++        x = x.permute(0, 2, 1)
++        x = F.pad(x, (self._circular_padding, self._circular_padding), mode='circular')
++        x = self.tokenConv(x).transpose(1, 2)
+         return x
+ 
+ 
+diff --git a/layers/SelfAttention_Family.py b/layers/SelfAttention_Family.py
+index b151bff..a2c1640 100644
+--- a/layers/SelfAttention_Family.py
++++ b/layers/SelfAttention_Family.py
+@@ -96,7 +96,7 @@ class ProbAttention(nn.Module):
+         K_sample = K_expand[:, :, torch.arange(
+             L_Q).unsqueeze(1), index_sample, :]
+         Q_K_sample = torch.matmul(
+-            Q.unsqueeze(-2), K_sample.transpose(-2, -1)).squeeze()
++            Q.unsqueeze(-2), K_sample.transpose(-2, -1)).squeeze(-2)
+ 
+         # find the Top_k query with sparisty measurement
+         M = Q_K_sample.max(-1)[0] - torch.div(Q_K_sample.sum(-1), L_K)
+@@ -152,10 +152,11 @@ class ProbAttention(nn.Module):
+         keys = keys.transpose(2, 1)
+         values = values.transpose(2, 1)
+ 
+-        U_part = self.factor * \
+-                 np.ceil(np.log(L_K)).astype('int').item()  # c*ln(L_k)
+-        u = self.factor * \
+-            np.ceil(np.log(L_Q)).astype('int').item()  # c*ln(L_q)
++        # Clamp the probabilistic sampling budget for very short decoder windows.
++        # Without this, L_K == 1 or L_Q == 1 makes ceil(log(L)) == 0 and the
++        # sampled attention path crashes on empty reductions.
++        U_part = max(1, self.factor * np.ceil(np.log(L_K)).astype('int').item())  # c*ln(L_k)
++        u = max(1, self.factor * np.ceil(np.log(L_Q)).astype('int').item())  # c*ln(L_q)
+ 
+         U_part = U_part if U_part < L_K else L_K
+         u = u if u < L_Q else L_Q
+diff --git a/layers/Transformer_EncDec.py b/layers/Transformer_EncDec.py
+index dabf4c2..a8d93c8 100644
+--- a/layers/Transformer_EncDec.py
++++ b/layers/Transformer_EncDec.py
+@@ -6,17 +6,23 @@ import torch.nn.functional as F
+ class ConvLayer(nn.Module):
+     def __init__(self, c_in):
+         super(ConvLayer, self).__init__()
++        # See layers/Embed.py TokenEmbedding: mathematically-equivalent manual circular
++        # padding, not a fix for the intermittent non-finite-output fault investigated
++        # there (that fault turned out to be transient host-level flakiness, not
++        # specific to padding_mode='circular').
++        self._circular_padding = 2
+         self.downConv = nn.Conv1d(in_channels=c_in,
+                                   out_channels=c_in,
+                                   kernel_size=3,
+-                                  padding=2,
+-                                  padding_mode='circular')
++                                  padding=0)
+         self.norm = nn.BatchNorm1d(c_in)
+         self.activation = nn.ELU()
+         self.maxPool = nn.MaxPool1d(kernel_size=3, stride=2, padding=1)
+ 
+     def forward(self, x):
+-        x = self.downConv(x.permute(0, 2, 1))
++        x = x.permute(0, 2, 1)
++        x = F.pad(x, (self._circular_padding, self._circular_padding), mode='circular')
++        x = self.downConv(x)
+         x = self.norm(x)
+         x = self.activation(x)
+         x = self.maxPool(x)
+diff --git a/models/MultiPatchFormer.py b/models/MultiPatchFormer.py
+index 84acf88..0bb3c2f 100644
+--- a/models/MultiPatchFormer.py
++++ b/models/MultiPatchFormer.py
+@@ -94,11 +94,14 @@ class Model(nn.Module):
+         self.patch_len3 = 24
+         self.stride4 = 6
+         self.patch_len4 = 32
+-        self.patch_num1 = int((self.seq_len - self.patch_len2) // self.stride2) + 2
+-        self.padding_patch_layer1 = nn.ReplicationPad1d((0, self.stride1))
+-        self.padding_patch_layer2 = nn.ReplicationPad1d((0, self.stride2))
+-        self.padding_patch_layer3 = nn.ReplicationPad1d((0, self.stride3))
+-        self.padding_patch_layer4 = nn.ReplicationPad1d((0, self.stride4))
++        self.patch_num1 = int((self.seq_len - self.patch_len1) // self.stride1) + 1
++        pad2 = max(0, (self.patch_num1 - 1) * self.stride2 + self.patch_len2 - self.seq_len)
++        pad3 = max(0, (self.patch_num1 - 1) * self.stride3 + self.patch_len3 - self.seq_len)
++        pad4 = max(0, (self.patch_num1 - 1) * self.stride4 + self.patch_len4 - self.seq_len)
++        self.padding_patch_layer1 = nn.ReplicationPad1d((0, 0))
++        self.padding_patch_layer2 = nn.ReplicationPad1d((0, pad2))
++        self.padding_patch_layer3 = nn.ReplicationPad1d((0, pad3))
++        self.padding_patch_layer4 = nn.ReplicationPad1d((0, pad4))
+ 
+         self.shared_MHA = nn.ModuleList(
+             [
+diff --git a/models/TemporalFusionTransformer.py b/models/TemporalFusionTransformer.py
+index 564c835..2f9e253 100644
+--- a/models/TemporalFusionTransformer.py
++++ b/models/TemporalFusionTransformer.py
+@@ -17,6 +17,13 @@ datatype_dict = {'ETTh1': TypePos([], [x for x in range(7)]),
+                  'ETTm1': TypePos([], [x for x in range(7)])}
+ 
+ 
++def resolve_type_pos(configs):
++    if configs.data in datatype_dict:
++        return datatype_dict[configs.data]
++    observed_len = int(getattr(configs, 'enc_in', getattr(configs, 'dec_in', getattr(configs, 'c_out', 1))))
++    return TypePos([], [x for x in range(observed_len)])
++
++
+ def get_known_len(embed_type, freq):
+     if embed_type != 'timeF':
+         if freq == 't':
+@@ -61,8 +68,9 @@ class TFTEmbedding(nn.Module):
+     def __init__(self, configs):
+         super(TFTEmbedding, self).__init__()
+         self.pred_len = configs.pred_len
+-        self.static_pos = datatype_dict[configs.data].static
+-        self.observed_pos = datatype_dict[configs.data].observed
++        type_pos = resolve_type_pos(configs)
++        self.static_pos = type_pos.static
++        self.observed_pos = type_pos.observed
+         self.static_len = len(self.static_pos)
+         self.observed_len = len(self.observed_pos)
+ 
+@@ -261,8 +269,9 @@ class Model(nn.Module):
+         self.pred_len = configs.pred_len
+ 
+         # Number of variables
+-        self.static_len = len(datatype_dict[configs.data].static)
+-        self.observed_len = len(datatype_dict[configs.data].observed)
++        type_pos = resolve_type_pos(configs)
++        self.static_len = len(type_pos.static)
++        self.observed_len = len(type_pos.observed)
+         self.known_len = get_known_len(configs.embed, configs.freq)
+ 
+         self.embedding = TFTEmbedding(configs)
+diff --git a/models/TimeMixer.py b/models/TimeMixer.py
+index b6b2989..6b137e8 100755
+--- a/models/TimeMixer.py
++++ b/models/TimeMixer.py
+@@ -318,8 +318,12 @@ class Model(nn.Module):
+             x_enc_ori = x_enc_sampling
+ 
+             if x_mark_enc is not None:
+-                x_mark_sampling_list.append(x_mark_enc_mark_ori[:, ::self.configs.down_sampling_window, :])
+-                x_mark_enc_mark_ori = x_mark_enc_mark_ori[:, ::self.configs.down_sampling_window, :]
++                x_mark_sampling = x_mark_enc_mark_ori[:, ::self.configs.down_sampling_window, :]
++                # Keep temporal marks aligned with the pooled sequence length when odd
++                # scales produce ceil-vs-floor differences (for example 60 -> 30 -> 15 -> 7).
++                x_mark_sampling = x_mark_sampling[:, :x_enc_sampling.shape[-1], :]
++                x_mark_sampling_list.append(x_mark_sampling)
++                x_mark_enc_mark_ori = x_mark_sampling
+ 
+         x_enc = x_enc_sampling_list
+         x_mark_enc = x_mark_sampling_list if x_mark_enc is not None else None

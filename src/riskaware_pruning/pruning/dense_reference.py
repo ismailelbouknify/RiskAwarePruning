@@ -169,7 +169,7 @@ def explain_dense_consistency_failure(dataset: str, model: str, device: torch.de
         'All pruning methods for this model are skipped. To resolve:',
         '  - use --device cpu for final results (deterministic, no extra setup), or',
         '  - regenerate device-specific dense references with the same evaluator and device:',
-        '      python scripts/run_pruning.py --verify_only --regenerate_dense_references '
+        '      python run_pruning_from_checkpoints.py --verify_only --regenerate_dense_references '
         f'--device {device.type} --datasets {dataset} --models {model}',
     ]
     if device.type == 'cuda':

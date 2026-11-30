@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import importlib.util
 import math
-import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -234,7 +233,7 @@ class TorchBackedSmokeTest(unittest.TestCase):
     def test_timemixer_forward_supports_60_step_lookback_when_tslib_available(self) -> None:
         import torch
 
-        tslib_root = Path(os.environ.get('TSLIB_ROOT', 'external/Time-Series-Library')).resolve()
+        tslib_root = Path('external/Time-Series-Library').resolve()
         if not tslib_root.exists():
             self.skipTest('Vendored TSLib checkout is unavailable')
         sys.path.insert(0, str(tslib_root))
@@ -267,7 +266,7 @@ class TorchBackedSmokeTest(unittest.TestCase):
     def test_multipatchformer_forward_supports_60_step_lookback_when_tslib_available(self) -> None:
         import torch
 
-        tslib_root = Path(os.environ.get('TSLIB_ROOT', 'external/Time-Series-Library')).resolve()
+        tslib_root = Path('external/Time-Series-Library').resolve()
         if not tslib_root.exists():
             self.skipTest('Vendored TSLib checkout is unavailable')
         sys.path.insert(0, str(tslib_root))
@@ -301,7 +300,7 @@ class TorchBackedSmokeTest(unittest.TestCase):
     def test_informer_forward_supports_single_step_decoder_when_tslib_available(self) -> None:
         import torch
 
-        tslib_root = Path(os.environ.get('TSLIB_ROOT', 'external/Time-Series-Library')).resolve()
+        tslib_root = Path('external/Time-Series-Library').resolve()
         if not tslib_root.exists():
             self.skipTest('Vendored TSLib checkout is unavailable')
         sys.path.insert(0, str(tslib_root))

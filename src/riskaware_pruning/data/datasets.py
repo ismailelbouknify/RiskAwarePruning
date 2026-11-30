@@ -11,7 +11,7 @@ import torch
 from torch.utils.data import DataLoader, Dataset
 
 from riskaware_pruning.data.features import infer_feature_columns
-from riskaware_pruning.data.schema import DATE_COLUMN, SPLIT_COLUMN, TICKER_COLUMN, target_horizon_from_column
+from riskaware_pruning.data.schema import DATE_COLUMN, SPLIT_COLUMN, TARGET_PREFIX, TICKER_COLUMN, target_horizon_from_column
 
 
 @dataclass(frozen=True)

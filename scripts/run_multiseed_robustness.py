@@ -7,10 +7,10 @@ training stochasticity, or specific to the single seed-42 dense checkpoint?
 
 This script does NOT reimplement training or pruning. It reuses the existing
 entrypoints unchanged:
-  - `scripts/train_dense.py` for dense training (lookback=60, horizon=5,
+  - `train_all_models.py` for dense training (lookback=60, horizon=5,
     batch_size=32, lr=1e-4, epochs<=100, patience=10, val_mse selection --
     identical protocol to the seed-42 paper runs).
-  - `scripts/run_pruning.py` for one-shot pruning + evaluation
+  - `run_pruning_from_checkpoints.py` for one-shot pruning + evaluation
     (parameter-matched, validation-only calibration, no fine-tuning).
 
 The one real gap in the existing infrastructure: `dense_checkpoint_path()`
@@ -51,10 +51,12 @@ from pathlib import Path
 from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 if str(PROJECT_ROOT / 'src') not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / 'src'))
 
-from riskaware_pruning.study import MODELS  # noqa: E402
+from train_all_models import DATASETS, MODELS  # noqa: E402
 
 CANONICAL_SEED = 42
 CANONICAL_ROOT = PROJECT_ROOT / 'outputs'
@@ -166,6 +168,7 @@ class ReuseCheck:
 def verify_seed42_reusability(datasets: list[str], models: list[str]) -> list[ReuseCheck]:
     """Check every seed-42 dense checkpoint against the task protocol before
     reuse. Never silently combines incompatible runs (rule #12)."""
+    import torch
 
     from riskaware_pruning.training.checkpointing import load_checkpoint
     from riskaware_pruning.utils.config import load_yaml
@@ -251,16 +254,9 @@ def verify_seed42_pruning_rows(datasets: list[str], models: list[str], methods: 
 # SLURM job generation + submission
 # ---------------------------------------------------------------------------
 
-#: Cluster-specific SLURM settings; override with environment variables.
-SLURM_SETTINGS = {
-    'partition': os.environ.get('RAP_SLURM_PARTITION', 'gpus'),
-    'conda_sh': os.environ.get('RAP_CONDA_SH', '${HOME}/miniconda3/etc/profile.d/conda.sh'),
-    'conda_env': os.environ.get('RAP_CONDA_ENV', 'pruning'),
-}
-
 SLURM_HEADER = """#!/usr/bin/env bash
 #SBATCH --job-name={job_name}
-#SBATCH --partition={partition}
+#SBATCH --partition=gpus
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=32G
@@ -273,10 +269,10 @@ set -euo pipefail
 
 echo "Job ID: ${{SLURM_JOB_ID}}  Node: ${{SLURMD_NODENAME}}  Date: $(date)"
 
-source "{conda_sh}"
-conda activate {conda_env}
+source "${{HOME}}/miniconda3/etc/profile.d/conda.sh"
+conda activate pruning
 
-export PYTHONPATH="{project_root}/external/Time-Series-Library:{project_root}/src:${{PYTHONPATH:-}}"
+export PYTHONPATH="{project_root}/external/Time-Series-Library:{project_root}:${{PYTHONPATH:-}}"
 export CUBLAS_WORKSPACE_CONFIG=:4096:8
 export PYTHONHASHSEED=0
 
@@ -286,11 +282,11 @@ export PYTHONHASHSEED=0
 def write_dense_job(seed: int, datasets: list[str], models: list[str], device: str) -> Path:
     output_root = seed_output_root(seed)
     job_name = f'multiseed_dense_seed{seed}'
-    body = SLURM_HEADER.format(**SLURM_SETTINGS, 
+    body = SLURM_HEADER.format(
         job_name=job_name, time_limit='24:00:00', project_root=PROJECT_ROOT, logs_dir=LOGS_DIR
     )
     body += (
-        f'python scripts/train_dense.py --seed {seed} --epochs {DENSE_EPOCHS} '
+        f'python train_all_models.py --seed {seed} --epochs {DENSE_EPOCHS} '
         f'--batch_size {DENSE_BATCH_SIZE} --device {device} '
         f'--output_root {output_root} '
         f'--datasets {" ".join(d.lower() for d in datasets)} '
@@ -304,14 +300,14 @@ def write_dense_job(seed: int, datasets: list[str], models: list[str], device: s
 def write_pruning_job(seed: int, datasets: list[str], models: list[str], methods: list[str], sparsity: float, device: str, latency_repeats: int) -> Path:
     output_root = seed_output_root(seed)
     job_name = f'multiseed_prune_seed{seed}'
-    body = SLURM_HEADER.format(**SLURM_SETTINGS, 
+    body = SLURM_HEADER.format(
         job_name=job_name, time_limit='12:00:00', project_root=PROJECT_ROOT, logs_dir=LOGS_DIR
     )
     dataset_args = ' '.join(datasets)
     model_args = ' '.join(models)
     method_args = ' '.join(methods)
     body += (
-        f'python scripts/run_pruning.py --seed {seed} --device {device} '
+        f'python run_pruning_from_checkpoints.py --seed {seed} --device {device} '
         f'--datasets {dataset_args} --models {model_args} --methods {method_args} '
         f'--pruning_rates {sparsity} --latency_repeats {latency_repeats} '
         f'--no_energy --output_root {output_root}\n'
@@ -380,12 +376,12 @@ def run_smoke_test() -> int:
     dataset = 'sp500'
     model = 'LSTM'
     env = os.environ.copy()
-    env['PYTHONPATH'] = f'{PROJECT_ROOT / "external" / "Time-Series-Library"}:{PROJECT_ROOT / "src"}:{env.get("PYTHONPATH", "")}'
+    env['PYTHONPATH'] = f'{PROJECT_ROOT / "external" / "Time-Series-Library"}:{PROJECT_ROOT}:{env.get("PYTHONPATH", "")}'
     env['PYTHONHASHSEED'] = str(seed)
 
     print(f'[smoke] dense training: {dataset}/{model} seed={seed} device=cpu output_root={smoke_root}')
     dense_cmd = [
-        sys.executable, 'scripts/train_dense.py',
+        sys.executable, 'train_all_models.py',
         '--seed', str(seed), '--epochs', str(DENSE_EPOCHS), '--batch_size', str(DENSE_BATCH_SIZE),
         '--device', 'cpu', '--output_root', str(smoke_root),
         '--datasets', dataset, '--models', model,
@@ -400,7 +396,7 @@ def run_smoke_test() -> int:
 
     print(f'[smoke] pruning: {dataset}/{model} seed={seed} device=cpu methods={TASK_METHODS}')
     prune_cmd = [
-        sys.executable, 'scripts/run_pruning.py',
+        sys.executable, 'run_pruning_from_checkpoints.py',
         '--seed', str(seed), '--device', 'cpu', '--datasets', 'SP500', '--models', model,
         '--methods', *TASK_METHODS, '--pruning_rates', '0.20', '--latency_repeats', '5',
         '--no_energy', '--output_root', str(smoke_root),
@@ -412,6 +408,7 @@ def run_smoke_test() -> int:
         return 1
 
     print('[smoke] verifying same-seed dense/pruned pairing and no test-set leakage...')
+    import torch
 
     from riskaware_pruning.training.checkpointing import load_checkpoint
 

@@ -22,7 +22,7 @@ from typing import Any, Iterator
 
 # Reuse the training pipeline's field list and value formatting so legacy raw
 # rows are byte-for-byte compatible with the rows already on disk.
-from riskaware_pruning.study import RESULT_FIELDNAMES, format_value as _format_value
+from riskaware_pruning.study import RESULT_FIELDNAMES, _format_value
 
 DENSE_METHOD = 'Dense'
 
@@ -62,6 +62,12 @@ METHOD_METADATA_FIELDNAMES = [
     'taylor_riskaware_jaccard',
     'risk_protected_group_count',
     'predictive_protected_group_count',
+    # AdaptiveRiskAwareTaylor only (validation-selected weights):
+    'selected_alpha',
+    'selected_lambda_risk',
+    'selected_val_objective',
+    'riskaware_point_val_objective',
+    'riskaware_jaccard_overlap',
 ]
 
 #: Main comparison CSV: one common metric schema for Dense and pruned rows.

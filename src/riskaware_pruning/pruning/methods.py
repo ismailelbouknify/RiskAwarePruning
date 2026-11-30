@@ -41,6 +41,9 @@ class PruningContext:
     method_config: dict[str, Any] = field(default_factory=dict)
     example_batch: dict[str, Any] | None = None
     calibration_batches: list[dict[str, Any]] | None = None
+    # Model-space -> raw-return target mapping (riskaware_pruning.evaluation.evaluate._target_inverse_transform);
+    # only methods that select on financial metrics need it.
+    target_inverse_transform: dict[str, Any] | None = None
 
 
 @dataclass

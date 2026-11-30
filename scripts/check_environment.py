@@ -12,9 +12,6 @@ import sys
 from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-for _path in (PROJECT_ROOT / 'src', PROJECT_ROOT / 'external' / 'Time-Series-Library'):
-    if _path.exists() and str(_path) not in sys.path:
-        sys.path.insert(0, str(_path))
 
 REQUIRED_MODULES: dict[str, str] = {
     'numpy': 'numpy',
@@ -24,7 +21,6 @@ REQUIRED_MODULES: dict[str, str] = {
     'yfinance': 'yfinance',
     'codecarbon': 'codecarbon',
     'tqdm': 'tqdm',
-    'riskaware_pruning': 'riskaware_pruning',
 }
 
 TSLIB_CLASSES = [

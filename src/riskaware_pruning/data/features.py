@@ -64,8 +64,9 @@ def generate_features(
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Generate model-ready features and the cumulative log-return target.
 
-    Ticker-generic: one call per ticker. The study uses two datasets, S&P 500
-    (^GSPC) and BTC-USD, each processed independently.
+    The manuscript currently has a small ambiguity around "two series" vs
+    "three assets". This function is intentionally ticker-generic and does not
+    assume a fixed number of assets.
     """
     cfg = config or FeatureConfig()
     data = frame.copy()
@@ -128,7 +129,7 @@ def generate_features(
         'rolling_volatility_window': cfg.rolling_volatility_window,
         'short_return_windows': list(cfg.short_return_windows),
         'medium_return_windows': list(cfg.medium_return_windows),
-        'assumption_note': 'Ticker-generic pipeline; the study uses two datasets: S&P 500 (^GSPC) and BTC-USD.',
+        'assumption_note': 'Ticker-generic pipeline because the manuscript currently has a two-series vs three-assets ambiguity.',
     }
     return processed, metadata
 

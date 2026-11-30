@@ -18,7 +18,7 @@ Targets:
                 per-model detail).
   efficiency    outputs/efficiency/complete_efficiency_results.csv (every
                 completed non-Dense row's latency/energy/CO2 + the fixed
-                measurement configuration used by scripts/run_pruning.py).
+                measurement configuration used by run_pruning_from_checkpoints.py).
   all           all three.
 
 Example:
@@ -35,6 +35,8 @@ import numpy as np
 import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 if str(PROJECT_ROOT / 'src') not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / 'src'))
 
@@ -51,7 +53,7 @@ METRICS = ['mse', 'mae', 'directional_accuracy', 'sortino_ratio', 'max_drawdown'
 MAIN_METHODS = ['Random', 'Magnitude', 'LAMP', 'Taylor', 'RiskAwareTaylor']
 
 # Fixed measurement configuration for every run launched through
-# scripts/run_pruning.py / scripts/run_missing_paper_experiments.py
+# run_pruning_from_checkpoints.py / scripts/run_missing_paper_experiments.py
 # (CLI defaults, never overridden for these experiments).
 MEASUREMENT_CONFIG = {
     'batch_size': 32,

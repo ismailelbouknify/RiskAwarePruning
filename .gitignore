@@ -22,9 +22,6 @@ htmlcov/
 .vscode/
 *.swp
 
-# External checkout (clone separately; see README.md)
-external/
-
 # Generated data and experiment outputs (keep placeholders)
 data/raw/*
 !data/raw/.gitkeep
@@ -34,5 +31,8 @@ outputs/*
 !outputs/.gitkeep
 jobs/
 logs/
+figures/
 *.log
 emissions.csv
+*.pt
+*.npz

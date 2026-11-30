@@ -9,10 +9,11 @@ from torch import nn
 
 from riskaware_pruning.pruning.depgraph import prune_depgraph
 from riskaware_pruning.pruning.methods import PruningContext, PruningOutcome, prune_lamp, prune_magnitude, prune_random, prune_taylor
-from riskaware_pruning.pruning.ablations.risk_aware_taylor_v1 import prune_risk_aware_taylor_v1
-from riskaware_pruning.pruning.ablations.risk_aware_taylor_v2 import RISK_AWARE_TAYLOR_V2_METHODS
-from riskaware_pruning.pruning.risk_aware_taylor import RISK_AWARE_TAYLOR_METHODS
-from riskaware_pruning.pruning.ablations.weighted_risk_taylor import prune_weighted_risk_taylor
+from riskaware_pruning.pruning.risk_aware_taylor import prune_risk_aware_taylor
+from riskaware_pruning.pruning.risk_aware_taylor_v2 import RISK_AWARE_TAYLOR_V2_METHODS
+from riskaware_pruning.pruning.risk_aware_taylor_v3 import RISK_AWARE_TAYLOR_METHODS
+from riskaware_pruning.pruning.taylor_matched import prune_taylor_matched
+from riskaware_pruning.pruning.weighted_risk_taylor import prune_weighted_risk_taylor
 
 
 class PruningMethod(Protocol):
@@ -27,8 +28,10 @@ PRUNING_REGISTRY: dict[str, Callable[..., PruningOutcome]] = {
     'Magnitude': prune_magnitude,
     'LAMP': prune_lamp,
     'Taylor': prune_taylor,
+    # Matched baseline: RiskAwareTaylor's predictive term alone (same batches, abs, rank).
+    'Taylor-Matched': prune_taylor_matched,
     **RISK_AWARE_TAYLOR_METHODS,
-    'RiskAwareTaylorV1': prune_risk_aware_taylor_v1,
+    'RiskAwareTaylorV1': prune_risk_aware_taylor,
     **RISK_AWARE_TAYLOR_V2_METHODS,
     'WeightedRiskTaylor': prune_weighted_risk_taylor,
     'DepGraph': prune_depgraph,
@@ -47,15 +50,20 @@ ABLATION_METHODS = frozenset(
 
 #: Methods that only mask weights (no physical parameter removal).
 MASKING_METHODS = frozenset(
-    {'Random', 'Magnitude', 'LAMP', 'Taylor', 'RiskAwareTaylorV1', 'WeightedRiskTaylor'}
+    {'Random', 'Magnitude', 'LAMP', 'Taylor', 'Taylor-Matched', 'RiskAwareTaylorV1', 'WeightedRiskTaylor'}
     | set(RISK_AWARE_TAYLOR_V2_METHODS)
     | set(RISK_AWARE_TAYLOR_METHODS)
 )
 
 #: Methods whose scores are gradient-based and need calibration batches.
 CALIBRATION_METHODS = frozenset(
-    {'Taylor', 'RiskAwareTaylorV1', 'WeightedRiskTaylor'} | set(RISK_AWARE_TAYLOR_V2_METHODS) | set(RISK_AWARE_TAYLOR_METHODS)
+    {'Taylor', 'Taylor-Matched', 'RiskAwareTaylorV1', 'WeightedRiskTaylor'}
+    | set(RISK_AWARE_TAYLOR_V2_METHODS) | set(RISK_AWARE_TAYLOR_METHODS)
 )
+
+#: Methods that use raw-scale validation returns (financial selection or
+#: exposure losses) and therefore need `PruningContext.target_inverse_transform`.
+FINANCIAL_SELECTION_METHODS = frozenset({'RiskAwareTaylor-RawPnL'})
 
 #: Config filenames that differ from `{method.lower()}.yaml`.
 CONFIG_FILENAMES = {
@@ -65,6 +73,8 @@ CONFIG_FILENAMES = {
     # identical risk-signal settings and calibration batches; only its
     # `lambda_risk` weight (default 1.0) is its own.
     'WeightedRiskTaylor': 'risk_aware_taylor.yaml',
+    # Identical calibration batches / groups / budget as RiskAwareTaylor.
+    'Taylor-Matched': 'risk_aware_taylor.yaml',
     # Ablations read from configs/pruning/ablations/.
     'RiskAwareTaylorV1': 'ablations/risk_aware_taylor_v1.yaml',
     **{name: 'ablations/risk_aware_taylor_v2.yaml' for name in RISK_AWARE_TAYLOR_V2_METHODS},

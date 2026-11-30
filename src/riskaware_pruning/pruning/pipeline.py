@@ -23,6 +23,7 @@ from typing import Any
 import torch
 
 from riskaware_pruning.evaluation.evaluate import (
+    _target_inverse_transform,
     build_evaluation_loader,
     evaluate_checkpoint,
     first_batch,
@@ -48,6 +49,7 @@ from riskaware_pruning.pruning.depgraph import (
 from riskaware_pruning.pruning.methods import PruningContext, PruningOutcome
 from riskaware_pruning.pruning.registry import (
     CALIBRATION_METHODS,
+    FINANCIAL_SELECTION_METHODS,
     MASKING_METHODS,
     canonical_method_name,
     get_pruning_method,
@@ -273,6 +275,23 @@ def _calibration_batches(payload: dict[str, Any], options: PipelineOptions, meth
     return batches
 
 
+def _calibration_target_inverse_transform(payload: dict[str, Any], options: PipelineOptions, method_config: dict[str, Any]) -> dict[str, Any]:
+    """Model-space -> raw-return target mapping for the calibration split, as used
+    by the reported financial metrics (for validation selection on Sortino / MDD)."""
+    loader_settings = resolve_checkpoint_evaluation_settings(payload, require_data_path=True)
+    settings = loader_settings['data_settings']
+    _, dataset_spec = build_evaluation_loader(
+        settings['data_path'],
+        target_column=settings['target_column'],
+        lookback=settings['lookback'],
+        split=str(method_config.get('calibration_split', 'val')),
+        batch_size=options.batch_size,
+        feature_columns=loader_settings['feature_columns'],
+        window_config=loader_settings['window_config'],
+    )
+    return _target_inverse_transform(payload, dataset_spec)
+
+
 def pruned_checkpoint_dir(options: PipelineOptions, dataset: str, model_display: str, method: str, rate: float, seed: int) -> Path:
     return (
         Path(options.output_root)
@@ -435,6 +454,11 @@ def run_experiment(
             calibration_batches=(
                 _calibration_batches(dense_payload, options, method_config)
                 if method in CALIBRATION_METHODS
+                else None
+            ),
+            target_inverse_transform=(
+                _calibration_target_inverse_transform(dense_payload, options, method_config)
+                if method in FINANCIAL_SELECTION_METHODS
                 else None
             ),
         )

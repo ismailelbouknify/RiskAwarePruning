@@ -8,7 +8,6 @@ attribute-style config object TSLib expects, and call the TSLib module.
 from __future__ import annotations
 
 import importlib
-import os
 from pathlib import Path
 import sys
 from types import SimpleNamespace
@@ -20,10 +19,8 @@ from torch import nn
 from riskaware_pruning.models.base import ForecastingModel
 
 TSLIB_REFERENCE_URL = 'https://github.com/thuml/Time-Series-Library'
-# Repository root when running from a source checkout (src/riskaware_pruning/models/).
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-#: TSLib checkout; override with the TSLIB_ROOT environment variable.
-DEFAULT_TSLIB_ROOT = Path(os.environ.get('TSLIB_ROOT', PROJECT_ROOT / 'external' / 'Time-Series-Library'))
+DEFAULT_TSLIB_ROOT = PROJECT_ROOT / 'external' / 'Time-Series-Library'
 
 COMMON_TSLIB_DEFAULTS: dict[str, Any] = {
     'task_name': 'long_term_forecast',
@@ -135,8 +132,8 @@ class MissingTSLibBackbone(nn.Module):
         raise RuntimeError(
             f'Could not import TSLib class {self.class_path}. Install or expose '
             f'{TSLIB_REFERENCE_URL} on PYTHONPATH. This placeholder does not '
-            'implement a forecasting architecture. Original import error: '
-            f'{self.import_error}'
+            'implement a forecasting architecture. TODO: verify the adapter once '
+            f'TSLib is available. Original import error: {self.import_error}'
         )
 
 

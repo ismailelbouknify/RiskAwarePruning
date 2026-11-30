@@ -42,13 +42,15 @@ from pathlib import Path
 from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 if str(PROJECT_ROOT / 'src') not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / 'src'))
 _TSLIB_ROOT = PROJECT_ROOT / 'external' / 'Time-Series-Library'
 if _TSLIB_ROOT.exists() and str(_TSLIB_ROOT) not in sys.path:
     sys.path.insert(0, str(_TSLIB_ROOT))
 
-from riskaware_pruning.study import MODELS  # noqa: E402
+from train_all_models import MODELS  # noqa: E402
 
 DATASETS = ['SP500', 'BTCUSD']
 SWEEP_MODELS = ['TimeMixer', 'Informer', 'LSTM']
@@ -157,7 +159,7 @@ def _log(record: dict[str, Any]) -> None:
 
 def _assert_paper_rat_config(config_dir: Path) -> dict[str, Any]:
     from riskaware_pruning.pruning.registry import load_method_config
-    from riskaware_pruning.pruning.risk_aware_taylor import DEFAULTS
+    from riskaware_pruning.pruning.risk_aware_taylor_v3 import DEFAULTS
 
     config = {**DEFAULTS, **load_method_config('RiskAwareTaylor', config_dir)}
     mismatches = {}

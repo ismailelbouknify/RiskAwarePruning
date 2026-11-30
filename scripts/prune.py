@@ -19,6 +19,8 @@ import sys
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 if str(PROJECT_ROOT / 'src') not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / 'src'))
 _TSLIB_ROOT = PROJECT_ROOT / 'external' / 'Time-Series-Library'
@@ -48,8 +50,8 @@ def parse_args() -> argparse.Namespace:
 def main() -> int:
     args = parse_args()
 
-    from riskaware_pruning.study import CUDA_DETERMINISM_WARNING, resolve_selection as _resolve_selection
-    from riskaware_pruning.study import DATASETS, MODELS
+    from run_pruning_from_checkpoints import CUDA_DETERMINISM_WARNING, _resolve_selection
+    from train_all_models import DATASETS, MODELS
 
     from riskaware_pruning.utils.device import require_cuda_determinism_env, resolve_device
 

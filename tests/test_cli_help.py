@@ -1,39 +1,34 @@
-"""CLI smoke tests that only exercise argparse --help, one test per script."""
+"""CLI smoke tests that only exercise argparse --help."""
 
 from __future__ import annotations
 
 from pathlib import Path
 import subprocess
 import sys
-
-import pytest
+import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-
-#: Optional extras some scripts import at module level (see pyproject.toml).
-OPTIONAL_MODULES = ('matplotlib', 'scipy', 'codecarbon', 'torch_pruning', 'yfinance')
-
-SCRIPTS = sorted(
-    str(path.relative_to(ROOT)) for pattern in ('scripts/*.py', 'examples/*.py') for path in ROOT.glob(pattern)
+# Report builders without command-line options (they read existing outputs) are excluded.
+ENTRYPOINTS = ['train_all_models.py', 'run_pruning_from_checkpoints.py'] + sorted(
+    f'scripts/{path.name}' for path in (ROOT / 'scripts').glob('*.py') if 'argparse' in path.read_text()
 )
 
 
-def test_scripts_are_discovered() -> None:
-    assert len(SCRIPTS) > 10
+class CLIHelpSmokeTest(unittest.TestCase):
+    def test_entrypoints_parse_help(self) -> None:
+        for script in ENTRYPOINTS:
+            with self.subTest(script=script):
+                completed = subprocess.run(
+                    [sys.executable, script, '--help'],
+                    cwd=ROOT,
+                    check=False,
+                    capture_output=True,
+                    text=True,
+                    timeout=300,
+                )
+                self.assertEqual(completed.returncode, 0, completed.stderr[-2000:])
+                self.assertIn('usage:', completed.stdout)
 
 
-@pytest.mark.parametrize('script', SCRIPTS)
-def test_script_parses_help(script: str) -> None:
-    completed = subprocess.run(
-        [sys.executable, script, '--help'],
-        cwd=ROOT,
-        check=False,
-        capture_output=True,
-        text=True,
-        timeout=600,
-    )
-    missing = [m for m in OPTIONAL_MODULES if f"No module named '{m}'" in completed.stderr]
-    if completed.returncode != 0 and missing:
-        pytest.skip(f'{script} needs optional dependency {missing[0]}')
-    assert completed.returncode == 0, completed.stderr
-    assert 'usage:' in completed.stdout
+if __name__ == '__main__':
+    unittest.main()

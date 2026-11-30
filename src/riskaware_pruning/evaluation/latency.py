@@ -322,8 +322,7 @@ def benchmark_checkpoint_latency_pair(
     """Benchmark a dense checkpoint and its pruned counterpart under one identical,
     interleaved protocol (single process, single thread, shared input batch).
 
-    This is the fix for the latency harness bug documented in docs/audit_phase0.md
-    Q3: measuring dense and pruned separately (potentially minutes apart, with no
+    Measuring dense and pruned separately (potentially minutes apart, with no
     thread pinning and warmup=1) produced latency deltas of up to +140% for methods
     that only zero weights in place and cannot physically change a forward pass's
     cost. Returns `(dense_metrics, pruned_metrics)`, both carrying a shared

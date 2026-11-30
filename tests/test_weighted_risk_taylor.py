@@ -101,8 +101,8 @@ class WeightedRiskTaylorTest(unittest.TestCase):
         S_pred and S_risk_raw."""
         from riskaware_pruning.pruning.groups import select_groups_parameter_matched
         from riskaware_pruning.pruning.methods import _discover
-        from riskaware_pruning.pruning.risk_aware_taylor import _difference_unique_risk, _zero_floor_rank_normalize
-        from riskaware_pruning.pruning.ablations.weighted_risk_taylor import DEFAULTS, risk_aware_component_ranks
+        from riskaware_pruning.pruning.risk_aware_taylor_v3 import _difference_unique_risk, _zero_floor_rank_normalize
+        from riskaware_pruning.pruning.weighted_risk_taylor import DEFAULTS, risk_aware_component_ranks
 
         model = _ToyModel()
         context = _context()
@@ -119,7 +119,7 @@ class WeightedRiskTaylorTest(unittest.TestCase):
     def test_weighted_score_is_pred_plus_lambda_risk(self) -> None:
         from riskaware_pruning.pruning.groups import select_groups_parameter_matched
         from riskaware_pruning.pruning.methods import _discover
-        from riskaware_pruning.pruning.ablations.weighted_risk_taylor import DEFAULTS, risk_aware_component_ranks
+        from riskaware_pruning.pruning.weighted_risk_taylor import DEFAULTS, risk_aware_component_ranks
 
         model = _ToyModel()
         context = _context()
@@ -138,7 +138,7 @@ class WeightedRiskTaylorTest(unittest.TestCase):
 
     def test_parameter_matched_budget_and_clean_gradients(self) -> None:
         from riskaware_pruning.pruning.methods import MASKING_NOTE
-        from riskaware_pruning.pruning.ablations.weighted_risk_taylor import prune_weighted_risk_taylor
+        from riskaware_pruning.pruning.weighted_risk_taylor import prune_weighted_risk_taylor
 
         model = _ToyModel()
         outcome = prune_weighted_risk_taylor(model, 0.3, _context())
@@ -151,7 +151,7 @@ class WeightedRiskTaylorTest(unittest.TestCase):
         self.assertTrue(all(parameter.grad is None for parameter in model.parameters()))
 
     def test_rejects_negative_lambda(self) -> None:
-        from riskaware_pruning.pruning.ablations.weighted_risk_taylor import prune_weighted_risk_taylor
+        from riskaware_pruning.pruning.weighted_risk_taylor import prune_weighted_risk_taylor
 
         with self.assertRaisesRegex(ValueError, 'lambda_risk'):
             prune_weighted_risk_taylor(_ToyModel(), 0.3, _context(lambda_risk=-1.0))

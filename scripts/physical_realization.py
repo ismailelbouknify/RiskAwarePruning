@@ -35,6 +35,8 @@ from pathlib import Path
 from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 if str(PROJECT_ROOT / 'src') not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / 'src'))
 _TSLIB_ROOT = PROJECT_ROOT / 'external' / 'Time-Series-Library'
@@ -476,9 +478,9 @@ def main() -> int:
     if not args.keep_mkldnn:
         torch.backends.mkldnn.enabled = False
 
-    from riskaware_pruning.study import DATASETS, MODELS
+    from train_all_models import DATASETS, MODELS
 
-    from riskaware_pruning.study import resolve_selection as _resolve_selection
+    from run_pruning_from_checkpoints import _resolve_selection
     from riskaware_pruning.evaluation.evaluate import (
         build_evaluation_loader,
         evaluate_checkpoint,

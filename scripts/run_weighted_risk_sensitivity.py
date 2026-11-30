@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import sys
 import time
@@ -43,13 +44,15 @@ from pathlib import Path
 from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 if str(PROJECT_ROOT / 'src') not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / 'src'))
 _TSLIB_ROOT = PROJECT_ROOT / 'external' / 'Time-Series-Library'
 if _TSLIB_ROOT.exists() and str(_TSLIB_ROOT) not in sys.path:
     sys.path.insert(0, str(_TSLIB_ROOT))
 
-from riskaware_pruning.study import DATASETS, MODELS  # noqa: E402
+from train_all_models import DATASETS, MODELS  # noqa: E402
 
 OUT_ROOT = PROJECT_ROOT / 'outputs' / 'weighted_risk_sensitivity'
 RUNS_ROOT = OUT_ROOT / 'runs'
@@ -317,10 +320,10 @@ class TripleRunner:
         from riskaware_pruning.pruning.groups import select_groups_parameter_matched
         from riskaware_pruning.pruning.methods import PruningContext, _discover, taylor_group_scores
         from riskaware_pruning.pruning.pipeline import PRUNING_DEVICE, _load_model_for_pruning
-        from riskaware_pruning.pruning.ablations.risk_aware_taylor_v2 import _jaccard, _spearman
-        from riskaware_pruning.pruning.risk_aware_taylor import _difference_unique_risk, _zero_floor_rank_normalize
-        from riskaware_pruning.pruning.ablations.weighted_risk_taylor import DEFAULTS as WEIGHTED_DEFAULTS
-        from riskaware_pruning.pruning.ablations.weighted_risk_taylor import risk_aware_component_ranks, weighted_risk_scores
+        from riskaware_pruning.pruning.risk_aware_taylor_v2 import _jaccard, _spearman
+        from riskaware_pruning.pruning.risk_aware_taylor_v3 import _difference_unique_risk, _zero_floor_rank_normalize
+        from riskaware_pruning.pruning.weighted_risk_taylor import DEFAULTS as WEIGHTED_DEFAULTS
+        from riskaware_pruning.pruning.weighted_risk_taylor import risk_aware_component_ranks, weighted_risk_scores
         from riskaware_pruning.utils.seed import configure_deterministic_evaluation
 
         path = self.dir / 'diagnostics.json'

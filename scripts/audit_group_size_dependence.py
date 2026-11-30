@@ -13,7 +13,7 @@ Stages (all reuse the existing pipeline code unchanged; nothing is retrained):
                checkpoint, rebuild RiskAwareTaylor's calibration batches
                (validation split), recompute the four raw summed component
                scores *before* rank normalization exactly as
-               `riskaware_pruning.pruning.risk_aware_taylor` does, and write every
+               `riskaware_pruning.pruning.risk_aware_taylor_v3` does, and write every
                eligible group's |g| and raw scores plus per-run Spearman
                rho(|g|, S_r). Baseline Taylor's own raw score
                (sum (theta*grad)^2, its own calibration batches) is recorded
@@ -49,7 +49,7 @@ from pathlib import Path
 from typing import Any
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-for _path in (PROJECT_ROOT / 'src', PROJECT_ROOT / 'external' / 'Time-Series-Library'):
+for _path in (PROJECT_ROOT, PROJECT_ROOT / 'src', PROJECT_ROOT / 'external' / 'Time-Series-Library'):
     if _path.exists() and str(_path) not in sys.path:
         sys.path.insert(0, str(_path))
 
@@ -58,7 +58,7 @@ import pandas as pd  # noqa: E402
 import torch  # noqa: E402
 from scipy.stats import spearmanr  # noqa: E402
 
-from riskaware_pruning.study import DATASETS, MODELS  # noqa: E402
+from train_all_models import DATASETS, MODELS  # noqa: E402
 
 OUT_ROOT = PROJECT_ROOT / 'outputs' / 'sensitivity' / 'group_size_dependence'
 CANONICAL_SEED = 42
@@ -109,13 +109,13 @@ def _context(dataset: str, model_display: str, model_key: str, seed: int, method
 def raw_component_scores(model: torch.nn.Module, context) -> tuple[list, dict[str, dict]]:
     """Raw summed |theta*grad| group scores per component, before rank normalization.
 
-    Mirrors `prune_risk_aware_taylor` step for step (same masks, weights,
+    Mirrors `prune_risk_aware_taylor_v3` step for step (same masks, weights,
     loss functions and `taylor_group_scores(..., transform='abs')` calls).
     """
     from riskaware_pruning.pruning.methods import _discover, taylor_group_scores
-    from riskaware_pruning.pruning.ablations.risk_aware_taylor_v1 import _per_sample_target_series, _stress_mask
-    from riskaware_pruning.pruning.ablations.risk_aware_taylor_v2 import _downside_tail_mask, _pnl_downside_loss
-    from riskaware_pruning.pruning.risk_aware_taylor import DEFAULTS
+    from riskaware_pruning.pruning.risk_aware_taylor import _per_sample_target_series, _stress_mask
+    from riskaware_pruning.pruning.risk_aware_taylor_v2 import _downside_tail_mask, _pnl_downside_loss
+    from riskaware_pruning.pruning.risk_aware_taylor_v3 import DEFAULTS
 
     config = {**DEFAULTS, **{k: v for k, v in context.method_config.items() if v is not None}}
     groups = _discover(model, context)
@@ -359,7 +359,7 @@ def _prune_variant(variant: str, model, context):
     Returns the pruning outcome and the exact set of selected group keys.
     """
     import riskaware_pruning.pruning.methods as methods_module
-    import riskaware_pruning.pruning.risk_aware_taylor as v3_module
+    import riskaware_pruning.pruning.risk_aware_taylor_v3 as v3_module
     from riskaware_pruning.pruning.registry import get_pruning_method
 
     method, reduction = VARIANTS[variant]

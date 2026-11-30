@@ -43,6 +43,7 @@ import math
 import os
 import platform
 import socket
+import statistics
 import subprocess
 import sys
 import time
@@ -52,12 +53,14 @@ from typing import Any, Callable
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_TSLIB_ROOT = PROJECT_ROOT / 'external' / 'Time-Series-Library'
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 if str(PROJECT_ROOT / 'src') not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / 'src'))
 if DEFAULT_TSLIB_ROOT.exists() and str(DEFAULT_TSLIB_ROOT) not in sys.path:
     sys.path.insert(0, str(DEFAULT_TSLIB_ROOT))
 
-from riskaware_pruning.study import DATASETS, MODELS  # noqa: E402
+from train_all_models import DATASETS, MODELS  # noqa: E402
 
 MAIN_METHODS = ['Random', 'Magnitude', 'LAMP', 'Taylor', 'RiskAwareTaylor']
 SUPPLEMENTARY_METHODS = ['Taylor@cfg', 'RiskAwareTaylor-CriterionOnly']
@@ -135,15 +138,15 @@ def _ra_criterion_only(model, pruning_rate, context):
     """RiskAwareTaylor S_RA without the diagnostic-only work (supplementary timing).
 
     Same helper calls, in the same order, as
-    `riskaware_pruning.pruning.risk_aware_taylor.prune_risk_aware_taylor` up to the
+    `riskaware_pruning.pruning.risk_aware_taylor_v3.prune_risk_aware_taylor_v3` up to the
     final `_prune_by_scores`; omits the diagnostic baseline-Taylor gradient
     pass, `_selected_keys` x2, Spearman/Jaccard reporting, and the summary print.
     Mask identity with the registered method is verified by the caller.
     """
     from riskaware_pruning.pruning import risk_aware_taylor_v3 as v3
     from riskaware_pruning.pruning.methods import _discover, _prune_by_scores, taylor_group_scores
-    from riskaware_pruning.pruning.ablations.risk_aware_taylor_v1 import _per_sample_target_series, _rank_normalize, _stress_mask
-    from riskaware_pruning.pruning.ablations.risk_aware_taylor_v2 import _downside_tail_mask, _pnl_downside_loss
+    from riskaware_pruning.pruning.risk_aware_taylor import _per_sample_target_series, _rank_normalize, _stress_mask
+    from riskaware_pruning.pruning.risk_aware_taylor_v2 import _downside_tail_mask, _pnl_downside_loss
 
     config = {**v3.DEFAULTS, **{k: v for k, v in context.method_config.items() if v is not None}}
     assert config['orthogonalization'] == 'difference' and all(

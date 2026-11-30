@@ -1,19 +1,17 @@
-# Full experiment environment (tested versions in REPRODUCIBILITY.md).
-# Equivalent to: pip install -e ".[all]"
+# Core
 torch>=2.1
 numpy>=1.24
 pandas>=2.0
 PyYAML>=6.0
-# data download
+# Data download
 yfinance>=0.2.40
-# Time-Series-Library backbones (clone TSLib separately; see README.md)
+# TSLib backbones (vendored subset in external/Time-Series-Library)
 einops>=0.8
 reformer-pytorch>=1.4.4
-local-attention>=1.9
-# statistics, figures, optional benchmarks
+# Statistics, figures and profiling
 scipy>=1.10
 matplotlib>=3.7
 codecarbon>=2.3
 torch-pruning>=1.3
-# tests
+# Tests
 pytest>=7.4

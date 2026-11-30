@@ -11,6 +11,8 @@ from pathlib import Path
 import sys
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 if str(PROJECT_ROOT / 'src') not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / 'src'))
 
@@ -79,7 +81,7 @@ def main() -> None:
         'lookback': int(config.get('lookback', 60)),
         'target_column': target_column,
         'target_definition': f'{feature_config.horizon}-day cumulative future log return',
-        'assumption_note': 'Ticker-generic pipeline; the study uses two datasets: S&P 500 (^GSPC) and BTC-USD.',
+        'assumption_note': 'Pipeline is ticker-generic because the manuscript currently has a two-series vs three-assets ambiguity.',
         'per_ticker': {},
     }
 
