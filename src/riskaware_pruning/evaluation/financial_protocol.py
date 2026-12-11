@@ -16,7 +16,7 @@ directional accuracy are pointwise and use all windows.
 CVaR_a is the expected loss in the worst `ceil(a * n)` holding periods,
 reported as a positive number (lower is better).
 
-Used by the per-window prediction export (`scripts/ijf_collect_predictions.py`).
+Used by the per-window prediction export (`scripts/collect_predictions.py`).
 """
 
 from __future__ import annotations

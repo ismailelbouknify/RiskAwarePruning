@@ -16,7 +16,7 @@ estimate excluding one architecture at a time, including LSTM. Inference is
 conditional on the trained and pruned networks.
 
 Example:
-    python scripts/ijf_block_bootstrap.py --predictions outputs/ijf_revision/predictions/cuda
+    python scripts/prediction_loss_inference.py --predictions outputs/statistical_analysis/predictions/cuda
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from scripts.ijf_common import DATASETS, MODEL_NAMES, SEEDS, add_common_arguments, load_dataset  # noqa: E402
+from scripts.inference_common import DATASETS, MODEL_NAMES, SEEDS, add_common_arguments, load_dataset  # noqa: E402
 from riskaware_pruning.evaluation.block_bootstrap import (  # noqa: E402
     circular_block_counts,
     normalized_weights,

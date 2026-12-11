@@ -2,7 +2,7 @@
 
 Implementation of **RiskAwareTaylor**, a one-shot structured pruning criterion for deep financial
 forecasting models, together with the baselines, data pipeline, training, evaluation and analysis code
-used for the accompanying manuscript submitted to the *International Journal of Forecasting*.
+used for the accompanying manuscript.
 
 ## Overview of RiskAwareTaylor
 
@@ -165,7 +165,8 @@ archived experiments. RiskAwareTaylor, PredictiveOnly (`lambda_unique_risk = 0`)
 Taylor-Matched use up to 32 batches. The S&P 500 validation split provides only 24, so 24 are used there;
 BTC-USD uses all 32. Taylor and RiskAwareTaylor therefore differ in calibration budget and in the Taylor
 transform (squared vs absolute). PredictiveOnly is the comparator that isolates the risk term.
- Dense training uses MSE, Adam with learning rate `1e-4`, batch size
+
+Dense training uses MSE, Adam with learning rate `1e-4`, batch size
 32, up to 100 epochs with early stopping (patience 10) on validation MSE.
 
 ## Reproducing the experiments
@@ -174,19 +175,20 @@ transform (squared vs absolute). PredictiveOnly is the comparator that isolates 
 |---|---|
 | Main comparison | `run_pruning_from_checkpoints.py` |
 | Multi-seed comparison (seeds 42, 123, 2026) | `scripts/run_multiseed_robustness.py`, `scripts/build_multiseed_report.py` |
-| Paired statistical tests (Wilcoxon, Holm) | `scripts/statistical_inference_multiseed.py` |
+| Supplementary paired tests across configurations (Wilcoxon, Holm) | `scripts/statistical_inference_multiseed.py` |
 | Risk-component ablation, BTC-USD runs | `scripts/run_missing_paper_experiments.py` |
 | Hyperparameter selection on validation data | `scripts/sweep_risk_aware_taylor_val.py` |
 | One-at-a-time sensitivity | `scripts/run_riskaware_sensitivity.py` |
 | Sparsity sweep | `scripts/run_sparsity_sweep.py`, `scripts/build_sparsity_sweep_report.py` |
-| PredictiveOnly / Weighted-risk / RiskAwareTaylor comparison | `scripts/run_weighted_risk_sensitivity.py`, `scripts/build_weighted_risk_report.py`, `scripts/build_weighted_risk_architecturewide.py` |
+| Calibration-matched comparison (PredictiveOnly, Weighted-risk, RiskAwareTaylor) | `scripts/run_weighted_risk_sensitivity.py --experiments A`, `scripts/calibration_matched_comparison.py` |
+| Risk-weight (lambda) sensitivity | `scripts/run_weighted_risk_sensitivity.py --experiments B`, `scripts/build_weighted_risk_report.py` |
 | Group-size dependence | `scripts/audit_group_size_dependence.py` |
 | Physical realization and efficiency | `scripts/physical_realization.py`, `scripts/benchmark_*.py` |
-| Matched Taylor, robustness variants, size-matched dense models | `scripts/ijf_size_small_models.py`, `scripts/ijf_collect_predictions.py` |
-| Prediction-loss inference (18 hypotheses per dataset) | `scripts/ijf_block_bootstrap.py` |
-| Financial-diagnostic inference (60 hypotheses per dataset) | `scripts/ijf_financial_diagnostics.py` |
-| Statistical benchmarks | `scripts/ijf_benchmarks.py` |
-| Supplementary architecture-level tests (Diebold-Mariano, Holm) | `scripts/ijf_analyze.py` |
+| Size-matched dense model configurations | `scripts/size_matched_dense_models.py` (writes `configs/model/size_matched/`) |
+| Aligned test predictions of all runs | `scripts/collect_predictions.py` |
+| Prediction-loss inference (18 hypotheses per dataset) | `scripts/prediction_loss_inference.py` |
+| Financial-diagnostic inference (60 hypotheses per dataset) | `scripts/financial_diagnostic_inference.py` |
+| Forecasting benchmarks | `scripts/forecast_benchmarks.py` |
 | Aggregates and figures | `scripts/build_paper_aggregates.py`, `scripts/plot_paper_figures.py` |
 
 Every script documents its inputs, outputs and options in its module docstring and `--help`. The
@@ -196,22 +198,22 @@ be adapted to the local cluster, or the scripts can be run in local mode.
 ### Statistical workflow
 
 ```bash
-# 0. PredictiveOnly (lambda = 0), Weighted-risk and RiskAwareTaylor runs, per seed and dataset
+# 0. Calibration-matched runs: PredictiveOnly (lambda = 0), Weighted-risk and RiskAwareTaylor
 CUBLAS_WORKSPACE_CONFIG=:4096:8 python scripts/run_weighted_risk_sensitivity.py --device cuda \
-    --seeds 42 123 2026 --datasets SP500 BTCUSD
-python scripts/build_weighted_risk_architecturewide.py
+    --experiments A --seeds 42 123 2026 --datasets SP500 BTCUSD
+python scripts/calibration_matched_comparison.py
 
 # 1. Aligned test predictions, with validation-derived regime thresholds
-CUBLAS_WORKSPACE_CONFIG=:4096:8 python scripts/ijf_collect_predictions.py --device cuda \
+CUBLAS_WORKSPACE_CONFIG=:4096:8 python scripts/collect_predictions.py --device cuda \
     --methods Dense Magnitude Taylor PredictiveOnly RiskAwareTaylor
 
-# 2. Inference (CPU; outputs under outputs/ijf_revision/inference/)
-python scripts/ijf_block_bootstrap.py
-python scripts/ijf_financial_diagnostics.py
-python scripts/ijf_benchmarks.py
+# 2. Inference (CPU; outputs under outputs/statistical_analysis/inference/)
+python scripts/prediction_loss_inference.py
+python scripts/financial_diagnostic_inference.py
+python scripts/forecast_benchmarks.py
 
 # Benchmarks alone need only the processed data, not trained networks
-python scripts/ijf_benchmarks.py --benchmarks_only
+python scripts/forecast_benchmarks.py --benchmarks_only
 ```
 
 Protocol: circular moving-block bootstrap with 5,000 replications; block length 20 (primary), with 5, 10
@@ -237,7 +239,8 @@ tail) are 990 / 194 / 257 for the S&P 500 and 1448 / 66 / 267 for BTC-USD. The s
 and warn if they differ.
 
 Results require the data snapshot and checkpoints used for the study, neither of which is in this
-repository. See `PAPER_CODE_CONSISTENCY_REPORT.md` for known differences and caveats.
+repository. See `REPRODUCIBILITY.md` for the
+protocol-to-code map and known caveats.
 
 Run the tests with:
 

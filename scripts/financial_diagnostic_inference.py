@@ -11,13 +11,13 @@ destroys the path ordering that defines it.
 Family per dataset: 12 contrasts x (3 full-test + 2 tail metrics) = 60
 hypotheses. Contrasts are paired by configuration (architecture x seed) and
 averaged with equal weight; "Always-long" is the sign of the fixed training
-historical mean. Bootstrap as in `ijf_block_bootstrap.py`. The LSTM-exclusion
+historical mean. Bootstrap as in `prediction_loss_inference.py`. The LSTM-exclusion
 rows repeat every contrast without LSTM, outside the family and with pointwise
 intervals only. Returns overlap, so these diagnostics describe forecast signs,
 not an implementable strategy.
 
 Example:
-    python scripts/ijf_financial_diagnostics.py --predictions outputs/ijf_revision/predictions/cuda
+    python scripts/financial_diagnostic_inference.py --predictions outputs/statistical_analysis/predictions/cuda
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from scripts.ijf_common import DATASETS, MODEL_NAMES, SEEDS, add_common_arguments, load_dataset, processed_frame  # noqa: E402
+from scripts.inference_common import DATASETS, MODEL_NAMES, SEEDS, add_common_arguments, load_dataset, processed_frame  # noqa: E402
 from riskaware_pruning.evaluation.block_bootstrap import (  # noqa: E402
     circular_block_counts,
     normalized_weights,

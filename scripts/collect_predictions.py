@@ -1,8 +1,8 @@
 #!/usr/bin/env python
-"""Save aligned per-window test predictions of every IJF-revision run.
+"""Save aligned per-window test predictions of every study run.
 
 One `.npz` per (dataset, model, method, seed) under
-`outputs/ijf_revision/predictions/{device}/{dataset}/{model}/{method}/seed_{seed}.npz`
+`outputs/statistical_analysis/predictions/{device}/{dataset}/{model}/{method}/seed_{seed}.npz`
 with raw-scale (original 5-day log return) `prediction` and `target`, the
 forecast-origin and target dates, and ex-ante conditioning variables taken
 from the processed CSV at the forecast origin (the last observed day of the
@@ -20,13 +20,13 @@ equal the CSV `target_log_return_h5` at the origin date for every window.
 Checkpoints (nothing is pruned or trained here):
     Dense / Magnitude / Taylor / RiskAwareTaylor   paper (seed 42) / multi-seed roots
     PredictiveOnly (RiskAwareTaylor, lambda = 0)    outputs/weighted_risk_sensitivity/runs/ (or --predictive_only_roots)
-    Taylor-Matched                                  outputs/ijf_revision/pruning/matched/seed_*/
-    RiskAwareTaylor-{DQ*,K*,RawPnL}                 outputs/ijf_revision/pruning/robustness/seed_*/
-    Small-Dense                                     outputs/ijf_revision/train_small/{dataset}/seed_*/
+    Taylor-Matched                                  outputs/statistical_analysis/pruning/matched/seed_*/
+    RiskAwareTaylor-{DQ*,K*,RawPnL}                 outputs/statistical_analysis/pruning/robustness/seed_*/
+    Small-Dense                                     outputs/statistical_analysis/train_small/{dataset}/seed_*/
 
 Usage:
-    python scripts/ijf_collect_predictions.py --device cuda
-    python scripts/ijf_collect_predictions.py --device cpu --seeds 42 --datasets SP500 --models LSTM --methods Dense RiskAwareTaylor
+    python scripts/collect_predictions.py --device cuda
+    python scripts/collect_predictions.py --device cpu --seeds 42 --datasets SP500 --models LSTM --methods Dense RiskAwareTaylor
 """
 
 from __future__ import annotations
@@ -59,11 +59,11 @@ from riskaware_pruning.evaluation.regimes import (  # noqa: E402
 from riskaware_pruning.pruning.risk_aware_taylor_v3 import ROBUSTNESS_OVERRIDES  # noqa: E402
 from train_all_models import DATASETS, MODELS  # noqa: E402
 
-IJF_ROOT = PROJECT_ROOT / 'outputs' / 'ijf_revision'
-PREDICTIONS_DIR = IJF_ROOT / 'predictions'
-MATCHED_BASE = IJF_ROOT / 'pruning' / 'matched'
-ROBUSTNESS_BASE = IJF_ROOT / 'pruning' / 'robustness'
-SMALL_BASE = IJF_ROOT / 'train_small'
+ANALYSIS_ROOT = PROJECT_ROOT / 'outputs' / 'statistical_analysis'
+PREDICTIONS_DIR = ANALYSIS_ROOT / 'predictions'
+MATCHED_BASE = ANALYSIS_ROOT / 'pruning' / 'matched'
+ROBUSTNESS_BASE = ANALYSIS_ROOT / 'pruning' / 'robustness'
+SMALL_BASE = ANALYSIS_ROOT / 'train_small'
 #: Run trees of `run_weighted_risk_sensitivity.py` searched for PredictiveOnly checkpoints.
 PREDICTIVE_ONLY_ROOTS = [PROJECT_ROOT / 'outputs' / 'weighted_risk_sensitivity' / 'runs']
 SEEDS = (42, 123, 2026)

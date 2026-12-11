@@ -1,4 +1,4 @@
-"""Validation-derived evaluation regimes and forecast-origin alignment (IJF protocol).
+"""Validation-derived evaluation regimes and forecast-origin alignment.
 
 Two regimes condition the test-period evaluation. Both thresholds are fixed on
 the validation split, so no test-period quantile enters the conditioning:
@@ -21,7 +21,7 @@ which is computed on the overlapping five-step calibration targets (see
 
 from __future__ import annotations
 
-from typing import Any, Iterable, Mapping
+from typing import Any, Iterable
 
 import numpy as np
 import pandas as pd
@@ -86,16 +86,3 @@ def common_origins(origin_sets: Iterable[Iterable[str]]) -> list[str]:
     """Sorted intersection of ISO-dated forecast origins."""
     sets = [set(map(str, origins)) for origins in origin_sets]
     return sorted(set.intersection(*sets)) if sets else []
-
-
-def align_runs(runs: Mapping[Any, dict[str, np.ndarray]], origins: list[str]) -> dict[Any, dict[str, np.ndarray]]:
-    """Restrict every run's per-origin arrays to `origins`, in that order; scalars are kept."""
-    aligned = {}
-    for key, run in runs.items():
-        dates = np.asarray(run['origin_date']).astype(str)
-        if len(set(dates)) != len(dates):
-            raise ValueError(f'{key}: duplicated forecast origins.')
-        position = {date: i for i, date in enumerate(dates)}
-        index = np.array([position[date] for date in origins], dtype=int)
-        aligned[key] = {name: (value[index] if np.ndim(value) else value) for name, value in run.items()}
-    return aligned

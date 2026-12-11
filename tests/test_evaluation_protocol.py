@@ -1,4 +1,4 @@
-"""Tests of the IJF evaluation protocol: regimes, bootstrap, benchmarks, builder, equivalence, diagnostics."""
+"""Tests of the evaluation protocol: regimes, bootstrap, benchmarks, builder, equivalence, diagnostics."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ import torch
 
 from riskaware_pruning.evaluation.block_bootstrap import circular_block_counts, normalized_weights, romano_wolf
 from riskaware_pruning.evaluation.regimes import (
-    align_runs, common_origins, regime_masks, split_origin_mask, validation_thresholds,
+    common_origins, regime_masks, split_origin_mask, validation_thresholds,
 )
 
 
@@ -49,23 +49,7 @@ class RegimeTest(unittest.TestCase):
         masks = regime_masks(np.array([1.0, 2.0]), np.array([-1.0, 0.5]), 2.0, -1.0)
         self.assertEqual(masks['high_volatility'].tolist(), [False, True])
         self.assertEqual(masks['downside_tail'].tolist(), [True, False])
-        runs = {'a': {'origin_date': np.array(['1', '2', '3']), 'x': np.arange(3)},
-                'b': {'origin_date': np.array(['2', '3']), 'x': np.arange(2), 't': np.float64(7)}}
-        origins = common_origins(r['origin_date'] for r in runs.values())
-        aligned = align_runs(runs, origins)
-        self.assertEqual(aligned['a']['x'].tolist(), [1, 2])
-        self.assertEqual(float(aligned['b']['t']), 7.0)
-
-    def test_analyze_uses_stored_thresholds(self) -> None:
-        from scripts.ijf_analyze import subset_masks
-
-        run = {'target': np.array([-0.03, 0.0, 0.1]), 'origin_rolling_vol_20': np.array([0.1, 0.5, 0.2]),
-               'val_vol_threshold': np.float64(0.4), 'val_downside_threshold': np.float64(-0.02)}
-        masks = subset_masks(run)
-        self.assertEqual(masks['high_vol'].tolist(), [False, True, False])
-        self.assertEqual(masks['downside_tail'].tolist(), [True, False, False])
-        with self.assertRaisesRegex(ValueError, 'ijf_collect_predictions'):
-            subset_masks({k: v for k, v in run.items() if k != 'val_vol_threshold'})
+        self.assertEqual(common_origins([['1', '2', '3'], ['3', '2']]), ['2', '3'])
 
 
 class BootstrapTest(unittest.TestCase):
@@ -94,7 +78,7 @@ class BootstrapTest(unittest.TestCase):
 
 class FamilyTest(unittest.TestCase):
     def setUp(self) -> None:
-        from scripts.ijf_common import MODEL_NAMES, SEEDS
+        from scripts.inference_common import MODEL_NAMES, SEEDS
 
         rng = np.random.default_rng(1)
         n = 120
@@ -104,7 +88,7 @@ class FamilyTest(unittest.TestCase):
         self.masks = {'full': np.ones(n, bool), 'high_volatility': np.arange(n) < 5, 'downside_tail': self.y < -0.01}
 
     def test_prediction_loss_family_has_18_hypotheses(self) -> None:
-        from scripts.ijf_block_bootstrap import bootstrap
+        from scripts.prediction_loss_inference import bootstrap
 
         yhat = self.rng.normal(0, 0.01, (4, *self.shape))
         frame = bootstrap({'y': self.y, 'yhat': yhat, 'masks': self.masks}, 20, 200, 0)
@@ -117,7 +101,7 @@ class FamilyTest(unittest.TestCase):
         self.assertLess(frame[frame.subset == 'high_volatility'].n_valid_replications.min(), 200)
 
     def test_financial_family_has_60_hypotheses(self) -> None:
-        from scripts.ijf_financial_diagnostics import ALWAYS_LONG, FAMILY_SIZE, METHODS, bootstrap
+        from scripts.financial_diagnostic_inference import ALWAYS_LONG, FAMILY_SIZE, METHODS, bootstrap
 
         n = len(self.y)
         returns = {m: (np.sign(self.rng.normal(size=self.shape)) * self.y).reshape(-1, n) for m in METHODS}
@@ -130,13 +114,13 @@ class FamilyTest(unittest.TestCase):
 
 class BenchmarkTest(unittest.TestCase):
     def test_expanding_mean_has_no_look_ahead(self) -> None:
-        from scripts.ijf_benchmarks import expanding_mean
+        from scripts.forecast_benchmarks import expanding_mean
 
         returns = np.array([np.nan, 1.0, 3.0, 100.0])
         self.assertEqual(expanding_mean(returns, np.array([1, 2])).tolist(), [5.0, 10.0])
 
     def test_ridge_shrinks_to_training_mean_and_selects_on_validation(self) -> None:
-        from scripts.ijf_benchmarks import ridge_fit, select_ridge
+        from scripts.forecast_benchmarks import ridge_fit, select_ridge
 
         rng = np.random.default_rng(0)
         x = rng.normal(size=(200, 2, 2))
@@ -190,7 +174,7 @@ class ProtectedGroupDiagnosticTest(unittest.TestCase):
 
 class ArchitectureWideTest(unittest.TestCase):
     def test_grid_has_three_methods_and_reads_fallback_roots(self) -> None:
-        from scripts import build_weighted_risk_architecturewide as builder
+        from scripts import calibration_matched_comparison as builder
 
         self.assertEqual(list(builder.METHODS.values()), ['PredictiveOnly', 'Weighted-risk', 'RiskAwareTaylor'])
         with tempfile.TemporaryDirectory() as tmp:

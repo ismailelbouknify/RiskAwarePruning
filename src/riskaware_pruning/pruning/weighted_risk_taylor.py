@@ -1,6 +1,6 @@
 """WeightedRiskTaylor: simple weighted-sum predictive + risk Taylor baseline.
 
-Reviewer baseline for the final `RiskAwareTaylor` method
+Weighted-sum baseline for the final `RiskAwareTaylor` method
 (`riskaware_pruning.pruning.risk_aware_taylor_v3`). It reuses exactly the same importance
 signals -- same calibration batches (validation split only), same eligible
 groups, same predictive/stress/downside-tail/downside-PnL Taylor losses, same

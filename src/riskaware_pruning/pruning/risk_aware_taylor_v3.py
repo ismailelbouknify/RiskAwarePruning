@@ -110,7 +110,7 @@ VARIANT_FLAG_OVERRIDES: dict[str, dict[str, bool | float | str]] = {
     'RiskAwareTaylor-PnLOnly': {'use_stress': False, 'use_downside_tail': False, 'use_pnl_downside': True},
 }
 
-#: IJF-revision robustness variants: one hyperparameter changed from the
+#: Robustness variants: one hyperparameter changed from the
 #: final method's config (downside tail quantile 0.20, k_position 25,
 #: standardized PnL); fixed a priori, never selected on test data.
 ROBUSTNESS_OVERRIDES: dict[str, dict[str, bool | float | str]] = {

@@ -1,4 +1,4 @@
-"""Tests for the IJF-revision pruners: Taylor-Matched and the RiskAwareTaylor robustness variants."""
+"""Tests for the pruners: Taylor-Matched and the RiskAwareTaylor robustness variants."""
 
 from __future__ import annotations
 

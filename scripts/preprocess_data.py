@@ -81,7 +81,7 @@ def main() -> None:
         'lookback': int(config.get('lookback', 60)),
         'target_column': target_column,
         'target_definition': f'{feature_config.horizon}-day cumulative future log return',
-        'assumption_note': 'Pipeline is ticker-generic because the manuscript currently has a two-series vs three-assets ambiguity.',
+        'assumption_note': 'Ticker-generic pipeline; no fixed number of assets is assumed.',
         'per_ticker': {},
     }
 

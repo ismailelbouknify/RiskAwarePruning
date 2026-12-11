@@ -11,12 +11,12 @@ Ridge         flattened standardized 60 x 9 input window; penalty chosen on vali
 Windows come from the pipeline's own dataset builder (train-split
 standardization), so inputs and origins are those of the networks. Relative
 losses versus Zero and HM-train use the circular block bootstrap of
-`ijf_block_bootstrap.py`; the Romano-Wolf family is every forecast x reference x
+`prediction_loss_inference.py`; the Romano-Wolf family is every forecast x reference x
 loss of a dataset.
 
 Example:
-    python scripts/ijf_benchmarks.py --benchmarks_only        # no neural predictions needed
-    python scripts/ijf_benchmarks.py --predictions outputs/ijf_revision/predictions/cuda
+    python scripts/forecast_benchmarks.py --benchmarks_only        # no neural predictions needed
+    python scripts/forecast_benchmarks.py --predictions outputs/statistical_analysis/predictions/cuda
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
-from scripts.ijf_common import DATASETS, MODEL_NAMES, add_common_arguments, load_dataset, processed_frame  # noqa: E402
+from scripts.inference_common import DATASETS, MODEL_NAMES, add_common_arguments, load_dataset, processed_frame  # noqa: E402
 from riskaware_pruning.data.datasets import build_split_datasets  # noqa: E402
 from riskaware_pruning.evaluation.block_bootstrap import (  # noqa: E402
     circular_block_counts,

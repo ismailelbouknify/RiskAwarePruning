@@ -1,7 +1,7 @@
-"""Shared inputs of the IJF inference scripts: processed data, regimes and aligned predictions.
+"""Shared inputs of the inference scripts: processed data, regimes and aligned predictions.
 
 Predictions are read from `{root}/{dataset}/{model}/{method}/seed_{seed}.npz`
-(written by `ijf_collect_predictions.py`) or from the archived per-run CSV
+(written by `collect_predictions.py`) or from the archived per-run CSV
 files of the same layout (columns `origin_date`, `predicted_cum_return`).
 Realized returns, trailing volatility and both validation thresholds are always
 taken from the processed data file. Nothing is trained or pruned here, and a
@@ -38,11 +38,11 @@ DATASET_KEYS = dict(_DATASETS)
 DATASETS = tuple(DATASET_KEYS)
 MODEL_NAMES = tuple(name for name, _ in _MODELS)
 SEEDS = (42, 123, 2026)
-IJF_ROOT = PROJECT_ROOT / 'outputs' / 'ijf_revision'
-DEFAULT_PREDICTIONS = IJF_ROOT / 'predictions' / 'cuda'
-INFERENCE_DIR = IJF_ROOT / 'inference'
-#: Manuscript counts; a discrepancy is reported, never corrected.
-MANUSCRIPT_COUNTS = {
+ANALYSIS_ROOT = PROJECT_ROOT / 'outputs' / 'statistical_analysis'
+DEFAULT_PREDICTIONS = ANALYSIS_ROOT / 'predictions' / 'cuda'
+INFERENCE_DIR = ANALYSIS_ROOT / 'inference'
+#: Expected counts for the study data snapshot; a discrepancy is reported, never corrected.
+EXPECTED_COUNTS = {
     'SP500': {'full': 990, 'high_volatility': 194, 'downside_tail': 257},
     'BTCUSD': {'full': 1448, 'high_volatility': 66, 'downside_tail': 267},
 }
@@ -91,7 +91,7 @@ def load_dataset(root: Path, dataset: str, methods: Sequence[str]) -> dict[str, 
                     runs[(method, model, seed)] = series
     if missing:
         raise SystemExit(f'{dataset}: {len(missing)} prediction sets missing under {root}, e.g. {missing[:5]}. '
-                         'Run scripts/ijf_collect_predictions.py first.')
+                         'Run scripts/collect_predictions.py first.')
     origins = common_origins(series.index for series in runs.values())
     frame = processed_frame(dataset)
     thresholds = validation_thresholds(frame)
@@ -107,10 +107,10 @@ def load_dataset(root: Path, dataset: str, methods: Sequence[str]) -> dict[str, 
 
 
 def report_counts(dataset: str, counts: dict[str, int]) -> bool:
-    """Compare computed origin counts with the manuscript's; returns whether they agree."""
-    expected = MANUSCRIPT_COUNTS.get(dataset)
+    """Compare computed origin counts with the expected ones; returns whether they agree."""
+    expected = EXPECTED_COUNTS.get(dataset)
     agrees = expected is None or all(counts[name] == value for name, value in expected.items())
-    print(f'{dataset}: origin counts {counts}' + ('' if agrees else f'  WARNING: manuscript reports {expected}'), flush=True)
+    print(f'{dataset}: origin counts {counts}' + ('' if agrees else f'  WARNING: expected {expected}'), flush=True)
     return agrees
 
 

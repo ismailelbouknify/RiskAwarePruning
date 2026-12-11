@@ -64,9 +64,7 @@ def generate_features(
 ) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Generate model-ready features and the cumulative log-return target.
 
-    The manuscript currently has a small ambiguity around "two series" vs
-    "three assets". This function is intentionally ticker-generic and does not
-    assume a fixed number of assets.
+    Ticker-generic: no fixed number of assets is assumed.
     """
     cfg = config or FeatureConfig()
     data = frame.copy()
@@ -129,7 +127,7 @@ def generate_features(
         'rolling_volatility_window': cfg.rolling_volatility_window,
         'short_return_windows': list(cfg.short_return_windows),
         'medium_return_windows': list(cfg.medium_return_windows),
-        'assumption_note': 'Ticker-generic pipeline because the manuscript currently has a two-series vs three-assets ambiguity.',
+        'assumption_note': 'Ticker-generic pipeline; no fixed number of assets is assumed.',
     }
     return processed, metadata
 

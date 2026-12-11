@@ -1,5 +1,9 @@
 #!/usr/bin/env python
-"""Architecture-wide comparison of PredictiveOnly, Weighted-risk and RiskAwareTaylor.
+"""Calibration-matched comparison of PredictiveOnly, Weighted-risk and RiskAwareTaylor.
+
+All three methods score groups on the same validation batches (at most 32), so
+their differences are not due to calibration budget. The Taylor baseline, with
+its original 8 batches, is therefore not part of this comparison.
 
 PredictiveOnly is RiskAwareTaylor at lambda = 0; Weighted-risk and
 RiskAwareTaylor use lambda = 1. The grid is 3 methods x 2 datasets x 7
@@ -19,7 +23,7 @@ No post-pruning training is involved.
 Unit of aggregation: the 21 architecture--seed configurations per dataset
 (mean +/- sample SD, ddof=1), NOT the seed-level averages of the multi-seed
 robustness table. Deltas and Wilcoxon/Holm conventions are imported from
-`scripts/statistical_inference_multiseed.py` so they match the manuscript.
+`scripts/statistical_inference_multiseed.py` so both analyses share one convention.
 
 Sensitivity check: the paper's multi-seed RiskAwareTaylor results reproduce
 these runs to storage precision except for Informer, whose ProbSparse
@@ -30,7 +34,7 @@ RiskAwareTaylor values to show whether conclusions depend on this.
 Writes under outputs/weighted_risk_architecturewide/.
 
 Example:
-    python scripts/build_weighted_risk_architecturewide.py
+    python scripts/calibration_matched_comparison.py
 """
 
 from __future__ import annotations

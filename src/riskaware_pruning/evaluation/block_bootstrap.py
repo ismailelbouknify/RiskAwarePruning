@@ -1,4 +1,4 @@
-"""Circular moving-block bootstrap with Romano-Wolf multiplicity adjustment (IJF protocol).
+"""Circular moving-block bootstrap with Romano-Wolf multiplicity adjustment.
 
 One set of circular block indices per replication is applied to every series of
 a dataset (architectures, seeds, methods, losses, regimes), so cross-sectional

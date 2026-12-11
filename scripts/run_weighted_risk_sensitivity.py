@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""WeightedRiskTaylor baseline + lambda-sensitivity experiment (reviewer revision).
+"""WeightedRiskTaylor baseline + lambda-sensitivity experiment.
 
 Question: does RiskAwareTaylor's unique-risk protective aggregation
 `max(S_pred, lambda * rank0([S_risk - S_pred]_+))` beat the simpler weighted

@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """Group-cardinality audit of raw Taylor / RiskAwareTaylor importance scores.
 
-Reviewer question: are the raw group-level saliencies
+Question: are the raw group-level saliencies
 
     S_r(g) = sum_{theta_i in g} |theta_i * grad_{r,i}|      (Eq. 16)
 
