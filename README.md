@@ -13,13 +13,14 @@ used for scoring):
 | Component | Definition |
 |---|---|
 | Predictive Taylor importance | `S_pred(g) = rank( sum_i |theta_i * dL_MSE/dtheta_i| )` |
-| Stress-sensitive importance | same, with MSE weighted by `1 + lambda_stress` on high-volatility windows (rolling 20-day std >= 80th percentile) |
+| Stress-sensitive importance | same, with MSE weighted by `1 + lambda_stress` on high-volatility windows (rolling 20-observation std of the overlapping five-step calibration targets >= its 80th percentile) |
 | Downside-tail importance | same, with MSE weighted by `1 + lambda_downside` on the worst 20% of calibration returns |
 | Downside-PnL proxy importance | same, under `mean( relu(-tanh(k * y_hat) * y)^2 )` with `k = 25` |
 
 All scores are converted to global rank-normalized values in `[0, 1]` (ties share their mean rank). The
 risk scores are aggregated by a maximum, `S_risk = max(S_stress, S_down, S_pnl)`, and only the risk
-importance not already captured by the predictive score is retained:
+importance not already captured by the predictive score is retained, through a **positive rank-excess
+transformation** (a clipped rank difference; no projection is involved):
 
 ```text
 S_unique  = max(0, S_risk - S_pred)                      positive rank excess
@@ -75,6 +76,12 @@ Daily S&P 500 (`^GSPC`) and Bitcoin (`BTC-USD`) data are downloaded from Yahoo F
 validation 2019-2021, test 2022-2025), and standardization is fitted on the training split only
 (`configs/data/yfinance.yaml`).
 
+**Target standardization.** The networks are trained on the *sum of the five standardized one-day log
+returns*, `z = sum_k (r_{t+k} - mu) / sigma`, where `mu` and `sigma` are the training-split mean and
+(population) standard deviation of the one-day return. The five-step return itself is not separately
+standardized. Predictions return to original units as `sigma * z + 5 * mu`, and reported errors and
+financial metrics are computed in original log-return units.
+
 ```bash
 python scripts/download_data.py
 python scripts/preprocess_data.py
@@ -129,8 +136,15 @@ python scripts/generate_pruning_report.py
 
 Pruning always starts from a saved dense checkpoint. Before pruning, the dense model is re-evaluated and
 compared with a stored device-specific dense reference (`outputs/reports/dense_references/`; created on
-first use). CPU is the recommended pruning device. For CUDA, export `CUBLAS_WORKSPACE_CONFIG=:4096:8`
-before starting Python.
+first use). For CUDA, export `CUBLAS_WORKSPACE_CONFIG=:4096:8` before starting Python.
+
+**CPU/GPU usage.** For the archived manuscript results, dense training and test-set evaluation ran on CUDA.
+Pruning (scoring and masking) always runs on CPU. Physical realization runs on CPU, as do statistical
+inference and benchmarks. `run_pruning_from_checkpoints.py` defaults to CPU evaluation; pass `--device cuda`
+to match the archived evaluation device.
+
+Physical realization accepts a model only if masked and physical outputs are finite and agree to within
+`1e-5` over the **entire test set**.
 
 ## Default configuration
 
@@ -142,12 +156,16 @@ before starting Python.
 | Stress regime | 20-day rolling volatility, 80th percentile, `lambda_stress = 2.0` |
 | Downside tail | worst 20% of returns, `lambda_downside = 2.0` |
 | PnL proxy | `k_position = 25`, model-space (standardized) returns |
-| Unique-risk weight | `lambda_unique_risk = 1.0`, `difference` orthogonalization |
+| Unique-risk weight | `lambda_unique_risk = 1.0`, positive rank-excess transformation (config key `orthogonalization: difference`, a historical name) |
 | Groups | `min_groups_per_module = 2`, keep at least one group per module |
 | Budget | parameter-matched, sparsity 0.2 |
 
-The Taylor baseline uses 8 calibration batches (`configs/pruning/taylor.yaml`); Taylor-Matched uses the
-RiskAwareTaylor calibration settings. Dense training uses MSE, Adam with learning rate `1e-4`, batch size
+**Calibration budgets.** Taylor uses 8 validation batches of 32 (`configs/pruning/taylor.yaml`), as in the
+archived experiments. RiskAwareTaylor, PredictiveOnly (`lambda_unique_risk = 0`), Weighted-risk and
+Taylor-Matched use up to 32 batches. The S&P 500 validation split provides only 24, so 24 are used there;
+BTC-USD uses all 32. Taylor and RiskAwareTaylor therefore differ in calibration budget and in the Taylor
+transform (squared vs absolute). PredictiveOnly is the comparator that isolates the risk term.
+ Dense training uses MSE, Adam with learning rate `1e-4`, batch size
 32, up to 100 epochs with early stopping (patience 10) on validation MSE.
 
 ## Reproducing the experiments
@@ -161,16 +179,65 @@ RiskAwareTaylor calibration settings. Dense training uses MSE, Adam with learnin
 | Hyperparameter selection on validation data | `scripts/sweep_risk_aware_taylor_val.py` |
 | One-at-a-time sensitivity | `scripts/run_riskaware_sensitivity.py` |
 | Sparsity sweep | `scripts/run_sparsity_sweep.py`, `scripts/build_sparsity_sweep_report.py` |
-| Weighted-sum aggregation baseline | `scripts/run_weighted_risk_sensitivity.py`, `scripts/build_weighted_risk_report.py`, `scripts/build_weighted_risk_architecturewide.py` |
+| PredictiveOnly / Weighted-risk / RiskAwareTaylor comparison | `scripts/run_weighted_risk_sensitivity.py`, `scripts/build_weighted_risk_report.py`, `scripts/build_weighted_risk_architecturewide.py` |
 | Group-size dependence | `scripts/audit_group_size_dependence.py` |
 | Physical realization and efficiency | `scripts/physical_realization.py`, `scripts/benchmark_*.py` |
 | Matched Taylor, robustness variants, size-matched dense models | `scripts/ijf_size_small_models.py`, `scripts/ijf_collect_predictions.py` |
-| Stress-conditional metrics, Diebold-Mariano tests, block bootstrap | `scripts/ijf_analyze.py` |
+| Prediction-loss inference (18 hypotheses per dataset) | `scripts/ijf_block_bootstrap.py` |
+| Financial-diagnostic inference (60 hypotheses per dataset) | `scripts/ijf_financial_diagnostics.py` |
+| Statistical benchmarks | `scripts/ijf_benchmarks.py` |
+| Supplementary architecture-level tests (Diebold-Mariano, Holm) | `scripts/ijf_analyze.py` |
 | Aggregates and figures | `scripts/build_paper_aggregates.py`, `scripts/plot_paper_figures.py` |
 
 Every script documents its inputs, outputs and options in its module docstring and `--help`. The
 orchestration scripts can write SLURM job files; their header (partition, environment activation) should
 be adapted to the local cluster, or the scripts can be run in local mode.
+
+### Statistical workflow
+
+```bash
+# 0. PredictiveOnly (lambda = 0), Weighted-risk and RiskAwareTaylor runs, per seed and dataset
+CUBLAS_WORKSPACE_CONFIG=:4096:8 python scripts/run_weighted_risk_sensitivity.py --device cuda \
+    --seeds 42 123 2026 --datasets SP500 BTCUSD
+python scripts/build_weighted_risk_architecturewide.py
+
+# 1. Aligned test predictions, with validation-derived regime thresholds
+CUBLAS_WORKSPACE_CONFIG=:4096:8 python scripts/ijf_collect_predictions.py --device cuda \
+    --methods Dense Magnitude Taylor PredictiveOnly RiskAwareTaylor
+
+# 2. Inference (CPU; outputs under outputs/ijf_revision/inference/)
+python scripts/ijf_block_bootstrap.py
+python scripts/ijf_financial_diagnostics.py
+python scripts/ijf_benchmarks.py
+
+# Benchmarks alone need only the processed data, not trained networks
+python scripts/ijf_benchmarks.py --benchmarks_only
+```
+
+Protocol: circular moving-block bootstrap with 5,000 replications; block length 20 (primary), with 5, 10
+and 40 as sensitivity. Each replication uses one set of block indices for all architectures, seeds, methods
+and the forecast origins common to every run. Intervals are pointwise 95% percentile intervals. Adjusted
+p-values use Romano-Wolf step-down on recentred absolute studentized statistics; Monte Carlo p-values are
+`(k + 1) / (B + 1)`. LSTM-exclusion results are written to `lstm_exclusion.csv` as robustness checks, outside
+the hypothesis families. Inference is conditional on the trained and pruned networks.
+
+Benchmarks: zero return (zero in original return space), fixed training mean, expanding mean, last daily
+return x 5, and Ridge on the flattened standardized 60 x 9 window with the penalty chosen on validation MSE.
+
+Evaluation regimes use thresholds fixed on validation forecast origins, never test quantiles:
+
+| Regime | Rule |
+|---|---|
+| High volatility | trailing 20-observation std of *observed one-step* returns at the origin >= its validation 80th percentile |
+| Downside tail | realized five-step return <= the validation 20th percentile of raw five-step returns |
+
+This evaluation volatility is distinct from the calibration volatility inside RiskAwareTaylor, which is
+computed on *overlapping five-step targets*. Expected common origins (total / high volatility / downside
+tail) are 990 / 194 / 257 for the S&P 500 and 1448 / 66 / 267 for BTC-USD. The scripts compute these counts
+and warn if they differ.
+
+Results require the data snapshot and checkpoints used for the study, neither of which is in this
+repository. See `PAPER_CODE_CONSISTENCY_REPORT.md` for known differences and caveats.
 
 Run the tests with:
 

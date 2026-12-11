@@ -1,11 +1,17 @@
 #!/usr/bin/env python
-"""Architecture-wide WeightedRiskTaylor vs RiskAwareTaylor comparison at lambda = 1.
+"""Architecture-wide comparison of PredictiveOnly, Weighted-risk and RiskAwareTaylor.
+
+PredictiveOnly is RiskAwareTaylor at lambda = 0; Weighted-risk and
+RiskAwareTaylor use lambda = 1. The grid is 3 methods x 2 datasets x 7
+architectures x seeds 42, 123, 2026 = 126 runs.
 
 Reads (never modifies) the Experiment-A runs written by
 `scripts/run_weighted_risk_sensitivity.py` under
 `outputs/weighted_risk_sensitivity/runs/{dataset}/{model}/seed_{seed}/`:
-`WeightedRiskTaylor_lambda_1/result.json`, `RiskAwareTaylor_lambda_1/result.json`
-and the shared `dense.json`. Both formulations in a pair were pruned in the same
+`RiskAwareTaylor_lambda_0/result.json`, `WeightedRiskTaylor_lambda_1/result.json`,
+`RiskAwareTaylor_lambda_1/result.json` and the shared `dense.json`. Further run
+trees (e.g. a separate PredictiveOnly tree) can be added with `--runs_roots`.
+The lambda = 1 formulations of a pair were pruned in the same
 job from the same dense checkpoint, calibration batches, groups, component
 scores and 20% parameter-matched budget; only the aggregation rule differs.
 No post-pruning training is involved.
@@ -29,6 +35,7 @@ Example:
 
 from __future__ import annotations
 
+import argparse
 import csv
 import json
 import math
@@ -51,11 +58,12 @@ OUT_DIR = PROJECT_ROOT / 'outputs' / 'weighted_risk_architecturewide'
 DATASETS = {'SP500': 'S&P 500', 'BTCUSD': 'BTC--USD'}
 MODELS = ['TimeMixer', 'TimesNet', 'Informer', 'MultiPatchFormer', 'TFT', 'StockMixer', 'LSTM']
 SEEDS = [42, 123, 2026]
-LAMBDA = 1.0
+LAMBDA = {'PredictiveOnly': 0.0, 'Weighted-risk': 1.0, 'RiskAwareTaylor': 1.0}
 SPARSITY = 0.20
 #: Run directory -> method label used in every output.
-METHODS = {'WeightedRiskTaylor_lambda_1': 'Weighted-risk', 'RiskAwareTaylor_lambda_1': 'RiskAwareTaylor'}
-WEIGHTED, RA = 'Weighted-risk', 'RiskAwareTaylor'
+METHODS = {'RiskAwareTaylor_lambda_0': 'PredictiveOnly', 'WeightedRiskTaylor_lambda_1': 'Weighted-risk',
+           'RiskAwareTaylor_lambda_1': 'RiskAwareTaylor'}
+PREDICTIVE, WEIGHTED, RA = 'PredictiveOnly', 'Weighted-risk', 'RiskAwareTaylor'
 #: (result.json key, audit-column stem, delta column, lower is better, decimals)
 METRICS = [
     ('mse', 'MSE', 'Delta_MSE_pct', True, 2),
@@ -76,16 +84,23 @@ def _read(path: Path) -> dict | None:
         return None
 
 
-def completeness_and_rows() -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Completeness table (84 rows) and the raw audit rows for available results."""
+def completeness_and_rows(runs_roots: list[Path] | None = None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Completeness table (126 rows) and the raw audit rows for available results.
+
+    The first root holding a completed run is used.
+    """
+    roots = runs_roots or [RUNS_ROOT]
     check, rows = [], []
     for dataset in DATASETS:
         for run_dir, method in METHODS.items():
             for model in MODELS:
                 for seed in SEEDS:
-                    base = RUNS_ROOT / dataset / model / f'seed_{seed}'
-                    result, dense = _read(base / run_dir / 'result.json'), _read(base / 'dense.json')
-                    ok = bool(result and dense and result.get('status') == 'completed' and dense.get('status') == 'ok')
+                    for root in roots:
+                        base = root / dataset / model / f'seed_{seed}'
+                        result, dense = _read(base / run_dir / 'result.json'), _read(base / 'dense.json')
+                        ok = bool(result and dense and result.get('status') == 'completed' and dense.get('status') == 'ok')
+                        if ok:
+                            break
                     check.append({'Dataset': dataset, 'Method': method, 'Architecture': model, 'Seed': seed,
                                   'Result_available': 'yes' if ok else 'NO'})
                     if not ok:
@@ -130,30 +145,38 @@ def validate(raw: pd.DataFrame) -> list[str]:
             (lines if n == 21 else errors).append(f'{dataset} {method}: n={n} (expected 21)')
     w = raw[raw.Method == WEIGHTED].set_index(['Dataset', 'Architecture', 'Seed']).sort_index()
     r = raw[raw.Method == RA].set_index(['Dataset', 'Architecture', 'Seed']).sort_index()
-    if not w.index.equals(r.index):
-        errors.append('Weighted-risk and RiskAwareTaylor configuration sets differ.')
+    p = raw[raw.Method == PREDICTIVE].set_index(['Dataset', 'Architecture', 'Seed']).sort_index()
+    if not (w.index.equals(r.index) and p.index.equals(r.index)):
+        raise SystemExit('Validation failed: PredictiveOnly, Weighted-risk and RiskAwareTaylor configuration sets differ.')
     checks = {
-        'same dense checkpoint within every pair': (w.Dense_checkpoint == r.Dense_checkpoint).all(),
+        'same dense checkpoint within every triple': (
+            (w.Dense_checkpoint == r.Dense_checkpoint).all() and (p.Dense_checkpoint == r.Dense_checkpoint).all()),
         'dense checkpoint is the same-seed checkpoint': all(
             w.Dense_checkpoint.loc[k] == expected_checkpoint(*k) for k in w.index),
         'result.json and dense.json name the same checkpoint': (raw.Dense_checkpoint == raw.Dense_json_checkpoint).all(),
-        'identical dense metrics within every pair': all(
-            (w[f'Dense_{s}'] == r[f'Dense_{s}']).all() for _, s, _, _, _ in METRICS),
-        'lambda = 1 (run config and method reporting)': ((raw.Lambda == LAMBDA) & (raw.Reported_lambda == LAMBDA)).all(),
+        'identical dense metrics within every triple': all(
+            ((w[f'Dense_{s}'] == r[f'Dense_{s}']) & (p[f'Dense_{s}'] == r[f'Dense_{s}'])).all() for _, s, _, _, _ in METRICS),
+        'lambda = 0 for PredictiveOnly, 1 otherwise (run config and method reporting)': (
+            (raw.Lambda == raw.Method.map(LAMBDA)) & (raw.Reported_lambda == raw.Method.map(LAMBDA))).all(),
         'weighted aggregation = weighted_sum_pred_plus_lambda_risk':
             (w.Aggregation == 'weighted_sum_pred_plus_lambda_risk').all(),
-        'RiskAwareTaylor aggregation = protective_unique_risk_max': (r.Aggregation == 'protective_unique_risk_max').all(),
+        'PredictiveOnly/RiskAwareTaylor aggregation = protective_unique_risk_max': (
+            (r.Aggregation == 'protective_unique_risk_max') & (p.Aggregation == 'protective_unique_risk_max')).all(),
         'pruning rate 0.20 and achieved sparsity within 2% of it': (
             (raw.Pruning_rate == SPARSITY) & ((raw.Achieved_parameter_sparsity - SPARSITY).abs() <= 0.02 * SPARSITY)).all(),
-        'same calibration split (val) and batch count within every pair': (
-            (w.Calibration_split == 'val').all() and (r.Calibration_split == 'val').all()
-            and (w.Calibration_batches == r.Calibration_batches).all()),
+        'same calibration split (val) and batch count within every triple': (
+            (raw.Calibration_split == 'val').all() and (w.Calibration_batches == r.Calibration_batches).all()
+            and (p.Calibration_batches == r.Calibration_batches).all()),
         'identical S_pred/S_risk component scores within every pair (pred_risk_spearman equal)':
             (w.Pred_risk_spearman == r.Pred_risk_spearman).all(),
         'test-split evaluation, dense consistency ok': ((raw.Eval_split == 'test') & (raw.Dense_consistency == 'ok')).all(),
     }
     for name, passed in checks.items():
         (lines if passed else errors).append(f'{"PASS" if passed else "FAIL"}: {name}')
+    # Informer's ProbSparse sampling makes separately launched runs differ; report, do not fail.
+    differing = p.index[p.Pred_risk_spearman != r.Pred_risk_spearman]
+    lines.append(f'INFO: PredictiveOnly component scores differ from RiskAwareTaylor in {len(differing)} configurations: '
+                 f'{[tuple(k) for k in differing]}')
     lines.append(f'Achieved parameter sparsity range: {raw.Achieved_parameter_sparsity.min():.6f}'
                  f'-{raw.Achieved_parameter_sparsity.max():.6f}; calibration batches: '
                  f'{sorted(raw.Calibration_batches.unique().tolist())}')
@@ -165,7 +188,7 @@ def validate(raw: pd.DataFrame) -> list[str]:
 def summarize(raw: pd.DataFrame) -> pd.DataFrame:
     rows = []
     for dataset in DATASETS:
-        for method in (WEIGHTED, RA):
+        for method in METHODS.values():
             sub = raw[(raw.Dataset == dataset) & (raw.Method == method)]
             row = {'Dataset': dataset, 'Method': method, 'n': len(sub)}
             for _, _, dcol, _, _ in METRICS:
@@ -193,19 +216,19 @@ def recheck_summary(raw_csv: Path, summary: pd.DataFrame) -> float:
     return worst
 
 
-def paired(raw: pd.DataFrame, dataset: str) -> tuple[pd.DataFrame, pd.DataFrame]:
+def paired(raw: pd.DataFrame, dataset: str, comparator: str = WEIGHTED) -> tuple[pd.DataFrame, pd.DataFrame]:
     idx = ['Architecture', 'Seed']
     sub = raw[raw.Dataset == dataset]
-    w = sub[sub.Method == WEIGHTED].set_index(idx).sort_index()
+    w = sub[sub.Method == comparator].set_index(idx).sort_index()
     r = sub[sub.Method == RA].set_index(idx).sort_index()
     return w, r
 
 
-def win_counts(raw: pd.DataFrame) -> pd.DataFrame:
+def win_counts(raw: pd.DataFrame, comparator: str = WEIGHTED) -> pd.DataFrame:
     """Per (dataset, metric): which method has the better raw pruned metric (exact equality = tie)."""
     rows = []
     for dataset in DATASETS:
-        w, r = paired(raw, dataset)
+        w, r = paired(raw, dataset, comparator)
         for _, stem, _, lower, _ in METRICS:
             better_ra = r[stem] < w[stem] if lower else r[stem] > w[stem]
             better_w = w[stem] < r[stem] if lower else w[stem] > r[stem]
@@ -218,11 +241,11 @@ def win_counts(raw: pd.DataFrame) -> pd.DataFrame:
     return pd.DataFrame(rows)
 
 
-def wilcoxon_table(raw: pd.DataFrame) -> pd.DataFrame:
+def wilcoxon_table(raw: pd.DataFrame, comparator: str = WEIGHTED) -> pd.DataFrame:
     """Five metric-wise tests per dataset, Holm within dataset; positive effect favors RiskAwareTaylor."""
     rows = []
     for dataset in DATASETS:
-        w, r = paired(raw, dataset)
+        w, r = paired(raw, dataset, comparator)
         block = []
         for _, stem, dcol, lower, _ in METRICS:
             effect = (w[dcol] - r[dcol]) if lower else (r[dcol] - w[dcol])
@@ -246,26 +269,27 @@ def latex_table(summary: pd.DataFrame) -> str:
     body = []
     for i, (dataset, label) in enumerate(DATASETS.items()):
         s = summary[summary.Dataset == dataset].set_index('Method')
-        cells = {WEIGHTED: [], RA: []}
+        cells = {m: [] for m in METHODS.values()}
         for _, _, dcol, lower, decimals in METRICS:
             key = SUMMARY_KEY[dcol]
             means = {m: float(fmt(s.loc[m, f'{key}_mean'], decimals)) for m in cells}
             best = min(means, key=means.get) if lower else max(means, key=means.get)
-            tie = means[WEIGHTED] == means[RA]
+            tie = list(means.values()).count(means[best]) > 1
             for m in cells:
                 mean = fmt(s.loc[m, f'{key}_mean'], decimals)
                 mean = mean if (tie or m != best) else rf'\mathbf{{{mean}}}'
                 cells[m].append(f'${mean} \\pm {fmt(s.loc[m, f"{key}_sd"], decimals)}$')
         if i:
             body.append(r'\midrule')
-        body.append(rf'\multirow{{2}}{{*}}{{{label.replace("&", chr(92) + "&").replace(" ", "~")}}}')
+        body.append(rf'\multirow{{3}}{{*}}{{{label.replace("&", chr(92) + "&").replace(" ", "~")}}}')
+        body.append(f'& PredictiveOnly & {" & ".join(cells[PREDICTIVE])} \\\\')
         body.append(f'& Weighted-risk & {" & ".join(cells[WEIGHTED])} \\\\')
         body.append(f'& RiskAwareTaylor & {" & ".join(cells[RA])} \\\\')
     return '\n'.join([
         r'\begin{table*}[t]',
         r'\centering',
-        r'\caption{Architecture-wide comparison of direct weighted-risk aggregation and RiskAwareTaylor at the default '
-        r'$\lambda_{\mathrm{risk}}=1$ and $20\%$ parameter-matched sparsity. Values report mean $\pm$ standard deviation '
+        r'\caption{Architecture-wide comparison of PredictiveOnly ($\lambda_{\mathrm{risk}}=0$), direct weighted-risk '
+        r'aggregation and RiskAwareTaylor (both $\lambda_{\mathrm{risk}}=1$) at $20\%$ parameter-matched sparsity. Values report mean $\pm$ standard deviation '
         r'of pruning-induced changes across the $21$ matched architecture--seed configurations per dataset. Negative '
         r'$\Delta$MSE, $\Delta$MAE, and $\Delta$MDD indicate improvement relative to the corresponding dense checkpoint, '
         r'whereas positive $\Delta$DA and $\Delta$Sortino indicate improvement. Bold marks the more favorable mean '
@@ -345,8 +369,14 @@ def paper_informer_sensitivity(raw: pd.DataFrame) -> tuple[pd.DataFrame, pd.Data
 
 
 def main() -> int:
+    global OUT_DIR
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('--runs_roots', nargs='+', type=Path, default=[RUNS_ROOT], help='Run trees, searched in order.')
+    parser.add_argument('--output_dir', type=Path, default=OUT_DIR)
+    args = parser.parse_args()
+    OUT_DIR = args.output_dir
     OUT_DIR.mkdir(parents=True, exist_ok=True)
-    check, raw = completeness_and_rows()
+    check, raw = completeness_and_rows(args.runs_roots)
     check.to_csv(OUT_DIR / 'weighted_vs_unique_completeness.csv', index=False)
     missing = check[check.Result_available != 'yes']
     print(f'Completeness: {len(check) - len(missing)}/{len(check)} method-configuration rows available')
@@ -378,6 +408,9 @@ def main() -> int:
     res = wilcoxon_table(raw)
     res.to_csv(OUT_DIR / 'weighted_vs_unique_wilcoxon.csv', index=False)
     (OUT_DIR / 'table_weighted_vs_unique_wilcoxon.tex').write_text(latex_stats_table(res), encoding='utf-8')
+
+    win_counts(raw, PREDICTIVE).to_csv(OUT_DIR / 'predictive_only_vs_unique_win_counts.csv', index=False)
+    wilcoxon_table(raw, PREDICTIVE).to_csv(OUT_DIR / 'predictive_only_vs_unique_wilcoxon.csv', index=False)
 
     alt, alt_summary, gaps = paper_informer_sensitivity(raw)
     gaps.to_csv(OUT_DIR / 'riskawaretaylor_reproduction_gap.csv', index=False)

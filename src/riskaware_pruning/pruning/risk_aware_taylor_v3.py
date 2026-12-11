@@ -18,7 +18,9 @@ split only; pruning scores never see test data):
    importances as V2 (stress-weighted MSE, downside-tail-weighted MSE,
    differentiable downside-PnL proxy), per the `use_*` flags.
 3. `S_risk_raw(g) = max(S_stress, S_downside, S_pnl)` over enabled components.
-4. Unique risk via orthogonalization against the predictive score:
+4. Unique risk via a positive rank-excess transformation of the risk score
+   relative to the predictive score (config key `orthogonalization`, kept for
+   compatibility with stored configs; no orthogonal projection is involved):
    - `difference` (default): `S_unique_risk(g) = max(0, S_risk_raw(g) - S_pred(g))`
    - `residual`: OLS fit `S_risk_raw = a * S_pred + b` across groups, then
      `S_unique_risk(g) = max(0, residual(g))`.
@@ -272,7 +274,7 @@ def prune_risk_aware_taylor_v3(
     taylor_scores = taylor_group_scores(model, groups, context)
     taylor_selected = _selected_keys(groups, taylor_scores, pruning_rate, keep_one)
     riskaware_selected = _selected_keys(groups, final_scores, pruning_rate, keep_one)
-    risk_protected = sum(1 for key in pred_rank if unique_risk_norm[key] > pred_rank[key])
+    risk_protected = sum(1 for key in pred_rank if lambda_unique_risk * unique_risk_norm[key] > pred_rank[key])
 
     outcome = _prune_by_scores(model, pruning_rate, context, variant, final_scores, groups)
 

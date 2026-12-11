@@ -6,9 +6,11 @@ One `.npz` per (dataset, model, method, seed) under
 with raw-scale (original 5-day log return) `prediction` and `target`, the
 forecast-origin and target dates, and ex-ante conditioning variables taken
 from the processed CSV at the forecast origin (the last observed day of the
-input window): `origin_rolling_vol_20` (trailing 20-day volatility, known at
-the origin) plus the train-split threshold used for the high-volatility
-regime. Everything downstream (stress-conditional metrics, Diebold-Mariano,
+input window): `origin_rolling_vol_20` (trailing 20-day volatility of one-step
+returns, known at the origin) plus the two fixed validation thresholds
+`val_vol_threshold` (80th percentile of that volatility over the validation
+forecast origins) and `val_downside_threshold` (20th percentile of the raw
+five-step validation returns). Everything downstream (stress-conditional metrics, Diebold-Mariano,
 block bootstrap) reads only these files, so every method is scored by the
 same code on the same windows.
 
@@ -17,6 +19,7 @@ equal the CSV `target_log_return_h5` at the origin date for every window.
 
 Checkpoints (nothing is pruned or trained here):
     Dense / Magnitude / Taylor / RiskAwareTaylor   paper (seed 42) / multi-seed roots
+    PredictiveOnly (RiskAwareTaylor, lambda = 0)    outputs/weighted_risk_sensitivity/runs/ (or --predictive_only_roots)
     Taylor-Matched                                  outputs/ijf_revision/pruning/matched/seed_*/
     RiskAwareTaylor-{DQ*,K*,RawPnL}                 outputs/ijf_revision/pruning/robustness/seed_*/
     Small-Dense                                     outputs/ijf_revision/train_small/{dataset}/seed_*/
@@ -46,6 +49,13 @@ import pandas as pd  # noqa: E402
 import torch  # noqa: E402
 
 from scripts.run_multiseed_robustness import seed_output_root as source_root  # noqa: E402
+from riskaware_pruning.evaluation.regimes import (  # noqa: E402
+    DOWNSIDE_PERCENTILE,
+    DOWNSIDE_THRESHOLD_KEY,
+    HIGH_VOL_PERCENTILE,
+    VOL_THRESHOLD_KEY,
+    validation_thresholds,
+)
 from riskaware_pruning.pruning.risk_aware_taylor_v3 import ROBUSTNESS_OVERRIDES  # noqa: E402
 from train_all_models import DATASETS, MODELS  # noqa: E402
 
@@ -54,12 +64,13 @@ PREDICTIONS_DIR = IJF_ROOT / 'predictions'
 MATCHED_BASE = IJF_ROOT / 'pruning' / 'matched'
 ROBUSTNESS_BASE = IJF_ROOT / 'pruning' / 'robustness'
 SMALL_BASE = IJF_ROOT / 'train_small'
+#: Run trees of `run_weighted_risk_sensitivity.py` searched for PredictiveOnly checkpoints.
+PREDICTIVE_ONLY_ROOTS = [PROJECT_ROOT / 'outputs' / 'weighted_risk_sensitivity' / 'runs']
 SEEDS = (42, 123, 2026)
 RATE = 0.2
 SMALL_MODELS = ('TimeMixer', 'Informer', 'LSTM')
 STORED_METHODS = ('Dense', 'Magnitude', 'Taylor', 'RiskAwareTaylor')
-METHODS = (*STORED_METHODS, 'Taylor-Matched', *ROBUSTNESS_OVERRIDES, 'Small-Dense')
-HIGH_VOL_PERCENTILE = 80.0
+METHODS = (*STORED_METHODS, 'PredictiveOnly', 'Taylor-Matched', *ROBUSTNESS_OVERRIDES, 'Small-Dense')
 
 
 def checkpoint_path(method: str, dataset: str, model: str, seed: int) -> Path:
@@ -67,11 +78,23 @@ def checkpoint_path(method: str, dataset: str, model: str, seed: int) -> Path:
         return source_root(seed) / 'checkpoints' / f'{dataset}_{model}_dense.pt'
     if method == 'Small-Dense':
         return SMALL_BASE / dataset / f'seed_{seed}' / 'checkpoints' / f'{dataset}_{model}_dense.pt'
+    if method == 'PredictiveOnly':
+        relative = Path(dataset) / model / f'seed_{seed}' / 'RiskAwareTaylor_lambda_0' / 'model.pt'
+        candidates = [Path(root) / relative for root in PREDICTIVE_ONLY_ROOTS]
+        return next((path for path in candidates if path.exists()), candidates[0])
     root = {'Taylor-Matched': MATCHED_BASE / f'seed_{seed}'}.get(method)
     if method in ROBUSTNESS_OVERRIDES:
         root = ROBUSTNESS_BASE / f'seed_{seed}'
     root = root or source_root(seed)
     return root / 'pruned_checkpoints' / dataset / model / method / f'rate_{RATE:g}_seed_{seed}' / 'model.pt'
+
+
+def is_current(path: Path) -> bool:
+    """False for missing files and for files that predate the validation thresholds."""
+    if not path.exists():
+        return False
+    with np.load(path) as data:
+        return VOL_THRESHOLD_KEY in data.files and DOWNSIDE_THRESHOLD_KEY in data.files
 
 
 def prediction_path(device: str, dataset: str, model: str, method: str, seed: int) -> Path:
@@ -112,6 +135,7 @@ def predict(path: Path, model_key: str, device: torch.device, batch_size: int) -
     origin_dates = pd.to_datetime(window_dataset.frame['date'].iloc[origin_rows]).dt.strftime('%Y-%m-%d').to_numpy()
     raw = pd.read_csv(PROJECT_ROOT / data['data_path'] if not Path(data['data_path']).is_absolute() else data['data_path'])
     raw['date'] = pd.to_datetime(raw['date']).dt.strftime('%Y-%m-%d')
+    thresholds = validation_thresholds(raw)
     raw = raw.set_index('date')
     if len(origin_dates) != prediction.size:
         raise ValueError(f'{path}: {len(origin_dates)} windows vs {prediction.size} predictions.')
@@ -119,14 +143,15 @@ def predict(path: Path, model_key: str, device: torch.device, batch_size: int) -
     misalignment = float(np.max(np.abs(csv_target - target)))
     if not misalignment < 1e-5:
         raise ValueError(f'{path}: model targets do not match CSV target_log_return_h5 at origin (max |diff|={misalignment:.3g}).')
-    train_vol = raw.loc[raw['split'] == 'train', 'rolling_volatility_20'].dropna().to_numpy(dtype=float)
     pruning = payload.get('pruning_metadata') or {}
     return {
         'prediction': prediction,
         'target': target,
+        'realized_return': csv_target,
         'origin_date': origin_dates.astype(str),
         'origin_rolling_vol_20': raw.loc[origin_dates, 'rolling_volatility_20'].to_numpy(dtype=float),
-        'train_vol_threshold': np.float64(np.percentile(train_vol, HIGH_VOL_PERCENTILE)),
+        VOL_THRESHOLD_KEY: np.float64(thresholds[VOL_THRESHOLD_KEY]),
+        DOWNSIDE_THRESHOLD_KEY: np.float64(thresholds[DOWNSIDE_THRESHOLD_KEY]),
         'meta': {
             'checkpoint_path': str(path),
             'parameter_count': count_parameters(model),
@@ -136,7 +161,9 @@ def predict(path: Path, model_key: str, device: torch.device, batch_size: int) -
             'reporting': (pruning.get('details') or {}).get('reporting'),
             'horizon': int(transform.get('horizon') or 5),
             'max_target_misalignment': misalignment,
-            'high_vol_percentile_of_train': HIGH_VOL_PERCENTILE,
+            'high_vol_percentile_of_validation': HIGH_VOL_PERCENTILE,
+            'downside_percentile_of_validation': DOWNSIDE_PERCENTILE,
+            'validation_thresholds': thresholds,
             'device': device.type,
         },
     }
@@ -152,7 +179,11 @@ def main() -> int:
     parser.add_argument('--batch_size', type=int, default=32)
     parser.add_argument('--overwrite', action='store_true')
     parser.add_argument('--allow_missing', action='store_true', help='Record missing checkpoints as missing instead of failing the job.')
+    parser.add_argument('--predictive_only_roots', nargs='+', type=Path, default=None,
+                        help='Run trees searched in order for PredictiveOnly checkpoints.')
     args = parser.parse_args()
+    if args.predictive_only_roots:
+        PREDICTIVE_ONLY_ROOTS[:] = args.predictive_only_roots
 
     from riskaware_pruning.evaluation.financial_protocol import protocol_financial_metrics
     from riskaware_pruning.utils.device import resolve_device
@@ -170,7 +201,7 @@ def main() -> int:
                     out = prediction_path(device.type, dataset, model, method, seed)
                     path = checkpoint_path(method, dataset, model, seed)
                     try:
-                        if out.exists() and not args.overwrite:
+                        if is_current(out) and not args.overwrite:
                             row['status'] = 'cached'
                         elif not path.exists():
                             row['status'] = 'missing'
@@ -183,7 +214,7 @@ def main() -> int:
                             np.savez(out, **result)
                             out.with_suffix('.json').write_text(json.dumps(meta, indent=2, default=str))
                             row['status'] = 'completed'
-                        if out.exists():
+                        if is_current(out):
                             data = np.load(out)
                             meta = json.loads(out.with_suffix('.json').read_text())
                             row.update(protocol_financial_metrics(torch.from_numpy(data['prediction']), torch.from_numpy(data['target']), meta['horizon']))

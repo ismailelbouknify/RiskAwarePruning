@@ -6,8 +6,8 @@ checkpoint and the existing masked checkpoint (Experiment A), recovers the
 selected groups from the stored mask, rebuilds the masked model from the dense
 checkpoint with exactly those groups (and checks it matches the stored masked
 weights bit for bit), removes the same groups physically, and accepts the
-physical model only if max |y_masked - y_physical| <= --atol on the first test
-batch. Accepted cases are then evaluated and benchmarked as Dense, Masked and
+physical model only if all outputs are finite and max |y_masked - y_physical| <=
+--atol (at most 1e-5) over the entire test set. Accepted cases are then evaluated and benchmarked as Dense, Masked and
 Physical under one protocol (same test split, batch, device, warm-up,
 repetitions, CodeCarbon settings). Nothing is re-scored, re-selected, retrained
 or fine-tuned, and Experiment A outputs are never modified.
@@ -47,6 +47,17 @@ import torch
 from torch import nn
 
 EXPERIMENT = 'B_physical_realization'
+#: Masked-vs-physical equivalence tolerance, enforced over every test batch.
+EQUIVALENCE_ATOL = 1e-5
+
+
+def equivalence_failure(max_abs_diff: float, atol: float) -> tuple[str, str] | None:
+    """`(status, reason)` if a masked/physical pair must be rejected, else None."""
+    if not math.isfinite(max_abs_diff):
+        return 'non_finite_output', 'masked or physical output is non-finite (or mis-shaped) on the test set'
+    if max_abs_diff > atol:
+        return 'not_equivalent', f'max_abs_diff {max_abs_diff:.3e} > atol {atol:g} on the test set'
+    return None
 
 
 def parse_args() -> argparse.Namespace:
@@ -58,7 +69,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--seed', type=int, default=42)
     parser.add_argument('--device', default='cpu')
     parser.add_argument('--batch_size', type=int, default=32)
-    parser.add_argument('--atol', type=float, default=1e-5)
+    parser.add_argument('--atol', type=float, default=EQUIVALENCE_ATOL, help='May tighten, never loosen, the 1e-5 tolerance.')
     parser.add_argument('--latency_warmup', type=int, default=20)
     parser.add_argument('--latency_repeats', type=int, default=100)
     parser.add_argument('--no_energy', action='store_true')
@@ -72,7 +83,10 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--output_root', default='outputs')
     parser.add_argument('--results_dir', default=None, help='Default: {output_root}/physical_realization')
-    return parser.parse_args()
+    args = parser.parse_args()
+    if not 0.0 <= args.atol <= EQUIVALENCE_ATOL:
+        parser.error(f'--atol must be in [0, {EQUIVALENCE_ATOL:g}].')
+    return args
 
 
 def _state_dict_bytes(model: nn.Module) -> int:
@@ -333,21 +347,23 @@ def run_case(
         row['status'] = 'selection_reconstruction_mismatch'
         return row
 
-    # 3-6. Physical removal + masked-vs-physical equivalence on the same batch.
+    # 3-6. Physical removal + masked-vs-physical equivalence over the entire test set.
     try:
         physical = realize_physical(reconstructed, groups, selected)
-        max_abs_diff = max_output_difference(reconstructed, physical, [batch], seed)
+        if not test_batches:
+            raise ValueError('equivalence check needs at least one test batch')
+        first_batch_diff = max_output_difference(reconstructed, physical, [batch], seed)
+        max_abs_diff = max_output_difference(reconstructed, physical, test_batches, seed)
     except PhysicalRealizationUnsupportedError as exc:
         row.update({'status': 'unsupported', 'reason': str(exc)})
         return row
-    row['max_abs_diff'] = max_abs_diff
-    if not math.isfinite(max_abs_diff):
-        row.update({'status': 'non_finite_output', 'reason': 'masked or physical output is non-finite on the equivalence batch'})
+    row['max_abs_diff'] = first_batch_diff  # first test batch, informational
+    row['max_abs_diff_test_split'] = max_abs_diff
+    row['equivalence_test_batches'] = len(test_batches)
+    failure = equivalence_failure(max_abs_diff, args.atol)
+    if failure:
+        row.update({'status': failure[0], 'reason': failure[1]})
         return row
-    if max_abs_diff > args.atol:
-        row.update({'status': 'not_equivalent', 'reason': f'max_abs_diff {max_abs_diff:.3e} > atol {args.atol:g}'})
-        return row
-    row['max_abs_diff_test_split'] = max_output_difference(reconstructed, physical, test_batches, seed)
 
     physical_params = _count_parameters(physical)
     out_dir = pruned_checkpoint_dir(options, dataset, model_display, f'{method}-Physical', rate, seed)
@@ -369,8 +385,9 @@ def run_case(
         'parameters_before': dense_params,
         'parameters_after': physical_params,
         'realized_physical_sparsity': 1.0 - physical_params / dense_params,
-        'max_abs_diff': max_abs_diff,
-        'max_abs_diff_test_split': row['max_abs_diff_test_split'],
+        'max_abs_diff': first_batch_diff,
+        'max_abs_diff_test_split': max_abs_diff,
+        'equivalence_scope': 'entire_test_set',
         'atol': args.atol,
         'mkldnn_enabled': torch.backends.mkldnn.enabled,
         'retraining': False,
@@ -423,7 +440,7 @@ def run_case(
 SUMMARY_COLUMNS = [
     ('Dataset', 'dataset'), ('Model', 'model'), ('Method', 'method'), ('Status', 'status'),
     ('Masked sp.', 'achieved_masked_sparsity_total'), ('Physical sp.', 'realized_physical_sparsity'),
-    ('Phys. params', 'physical_parameters'), ('max|Δy|', 'max_abs_diff'),
+    ('Phys. params', 'physical_parameters'), ('max|Δy| (test set)', 'max_abs_diff_test_split'),
     ('MSE D/M/P', ('dense_mse', 'masked_mse', 'physical_mse')),
     ('Lat. ms D/M/P', ('dense_latency_median_ms', 'masked_latency_median_ms', 'physical_latency_median_ms')),
     ('MACs D/P', ('dense_layer_macs', 'physical_layer_macs')),
@@ -556,7 +573,7 @@ def main() -> int:
                 rows.append(row)
                 print(
                     f"[{dataset}/{model_display}/{method}] {row.get('status')} "
-                    f"max_abs_diff={row.get('max_abs_diff')} physical_sparsity={row.get('realized_physical_sparsity')} "
+                    f"max_abs_diff_test_split={row.get('max_abs_diff_test_split')} physical_sparsity={row.get('realized_physical_sparsity')} "
                     f"{row.get('reason', '')}",
                     flush=True,
                 )

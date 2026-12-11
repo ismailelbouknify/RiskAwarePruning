@@ -156,7 +156,7 @@ class RiskAwareTaylorFinalPruningTest(unittest.TestCase):
 
     def test_unique_risk_decorrelates_from_pred(self) -> None:
         """pred_unique_risk_spearman must not exceed pred_risk_spearman: the
-        orthogonalization removes the predictive component from the risk score."""
+        positive rank excess removes the predictive component from the risk score."""
         from riskaware_pruning.pruning.risk_aware_taylor_v3 import prune_risk_aware_taylor_v3
 
         reporting = prune_risk_aware_taylor_v3(_TinyModel(), 0.3, _context()).details['reporting']

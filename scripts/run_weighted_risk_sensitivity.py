@@ -6,7 +6,8 @@ Question: does RiskAwareTaylor's unique-risk protective aggregation
 sum `S_pred + lambda * S_risk` built from the *same* rank-normalized signals?
 
 Experiment A (broad baseline): 2 datasets x 7 models x seeds {42, 123, 2026},
-Taylor / WeightedRiskTaylor / RiskAwareTaylor at lambda = 1, 20% sparsity.
+Taylor / WeightedRiskTaylor / RiskAwareTaylor at lambda = 1 and PredictiveOnly
+(RiskAwareTaylor at lambda = 0), 20% sparsity.
 Experiment B (sensitivity): TimeMixer / Informer / LSTM, same datasets and
 seeds, WeightedRiskTaylor and RiskAwareTaylor at lambda in {0, .25, .5, 1, 2, 4}.
 
@@ -86,6 +87,7 @@ def planned_runs(model: str, lambdas: tuple[float, ...], experiments: set[str], 
     runs: list[tuple[str, float | None]] = []
     if 'A' in experiments:
         runs += [('Taylor', None), ('WeightedRiskTaylor', DEFAULT_LAMBDA), ('RiskAwareTaylor', DEFAULT_LAMBDA)]
+        runs.append(('RiskAwareTaylor', 0.0))  # PredictiveOnly, for the architecture-wide comparison
     if 'B' in experiments and model in SENSITIVITY_MODELS:
         if 'A' not in experiments:
             runs.append(('Taylor', None))
@@ -354,7 +356,7 @@ class TripleRunner:
         )
         pred_rank, risk_raw = comp['pred_rank'], comp['risk_raw']
         unique_norm = _zero_floor_rank_normalize(_difference_unique_risk(pred_rank, risk_raw))
-        # Baseline Taylor exactly as prune_taylor scores it (squared, 8 batches),
+        # Baseline Taylor exactly as prune_taylor scores it (squared, taylor.yaml batches),
         # plus the two one-factor decompositions for the lambda=0 check.
         taylor_scores = taylor_group_scores(model, groups, taylor_ctx, transform='square')
         taylor_abs_taylor_batches = taylor_group_scores(model, groups, taylor_ctx, transform='abs')

@@ -15,11 +15,12 @@ score_normalization: rank
 # Taylor already protects OR that carry risk importance Taylor does NOT
 # capture. Never a weighted average.
 #   S_risk_raw    = max(S_stress, S_downside, S_pnl)
-#   S_unique_risk = orthogonalization of S_risk_raw against S_pred
+#   S_unique_risk = positive rank excess of S_risk_raw over S_pred
 #   S_final       = max(S_pred, lambda_unique_risk * S_unique_risk_norm)
 aggregation: protective_unique_risk_max
 
-# Orthogonalization of the raw risk rank against the predictive rank:
+# Positive rank-excess transformation of the raw risk rank relative to the
+# predictive rank (the key name `orthogonalization` is historical):
 #   difference: S_unique_risk = max(0, S_risk_raw - S_pred)   [default]
 #   residual:   S_unique_risk = max(0, residual of OLS fit S_risk_raw ~ S_pred)
 orthogonalization: difference

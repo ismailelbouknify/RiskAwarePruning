@@ -1,5 +1,9 @@
 #!/usr/bin/env python
-"""IJF-revision analysis: stress-conditional metrics, DM tests, block-bootstrap CIs, tables, figures.
+"""Supplementary IJF analysis: stress-conditional metrics, DM tests, block-bootstrap CIs, tables, figures.
+
+The manuscript's primary inference (circular block bootstrap with Romano-Wolf
+adjustment) is in `ijf_block_bootstrap.py`, `ijf_financial_diagnostics.py` and
+`ijf_benchmarks.py`; the architecture-level tests here are not part of it.
 
 Reads only the aligned predictions written by `scripts/ijf_collect_predictions.py`
 (`outputs/ijf_revision/predictions/{device}/`) and writes
@@ -10,13 +14,13 @@ Reads only the aligned predictions written by `scripts/ijf_collect_predictions.p
     outputs/ijf_revision/tables/*.{csv,tex,md}        publication tables
     outputs/ijf_revision/figures/*.{pdf,png}          publication figures
 
-Subsets (conditioning is evaluation-only; no threshold uses test-period
-information that a model could have seen as input):
-    all       every test window
-    high_vol  ex-ante: trailing 20-day volatility at the forecast origin
-              >= 80th percentile of the *training-split* rolling volatility
-    worst20   realized 5-day target in the worst 20% of test targets
-    worst5    realized 5-day target in the worst 5% of test targets
+Subsets (conditioning is evaluation-only; both thresholds are fixed on the
+validation split and stored with the predictions, never test-period quantiles):
+    all            every forecast origin common to all runs of the dataset
+    high_vol       trailing 20-day volatility of one-step returns at the origin
+                   >= its 80th percentile over the validation forecast origins
+    downside_tail  realized 5-day return <= 20th percentile of the raw 5-day
+                   validation returns
 
 Inference (paired, same windows for both methods):
     - DM-HLN tests on squared, absolute and directional (0/1) loss over all
@@ -62,12 +66,19 @@ from riskaware_pruning.evaluation.forecast_tests import (  # noqa: E402
     sortino_rows,
     summarize_draws,
 )
+from riskaware_pruning.evaluation.regimes import (  # noqa: E402
+    DOWNSIDE_THRESHOLD_KEY,
+    VOL_THRESHOLD_KEY,
+    align_runs,
+    common_origins,
+    regime_masks,
+)
 from riskaware_pruning.pruning.risk_aware_taylor_v3 import ROBUSTNESS_OVERRIDES  # noqa: E402
 from train_all_models import DATASETS, MODELS  # noqa: E402
 
 HORIZON = 5
-SUBSETS = ('all', 'high_vol', 'worst20', 'worst5')
-SUBSET_LABELS = {'all': 'All', 'high_vol': 'High vol.', 'worst20': 'Worst 20%', 'worst5': 'Worst 5%'}
+SUBSETS = ('all', 'high_vol', 'downside_tail')
+SUBSET_LABELS = {'all': 'All', 'high_vol': 'High vol.', 'downside_tail': 'Downside tail'}
 POINT_METRICS = ('mse', 'mae', 'da')
 FIN_METRICS = ('sortino', 'cvar_0.05', 'cvar_0.1', 'mdd', 'mean_return')
 #: (method_a, method_b, family). Differences are a - b.
@@ -100,17 +111,23 @@ def load_runs(device: str) -> dict[tuple[str, str, str, int], dict[str, np.ndarr
         seed = int(path.stem.split('_')[1])
         data = dict(np.load(path))
         runs[(dataset, model, method, seed)] = data
-    return runs
+    # MultiPatchFormer has fewer test windows: score every run of a dataset on the shared origins.
+    aligned = {}
+    for dataset in {key[0] for key in runs}:
+        subset = {key: run for key, run in runs.items() if key[0] == dataset}
+        aligned.update(align_runs(subset, common_origins(run['origin_date'] for run in subset.values())))
+    return {key: aligned[key] for key in runs}
 
 
 def subset_masks(run: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
-    target = run['target']
-    return {
-        'all': np.ones(target.size, dtype=bool),
-        'high_vol': run['origin_rolling_vol_20'] >= float(run['train_vol_threshold']),
-        'worst20': target <= np.quantile(target, 0.20),
-        'worst5': target <= np.quantile(target, 0.05),
-    }
+    missing = [key for key in (VOL_THRESHOLD_KEY, DOWNSIDE_THRESHOLD_KEY) if key not in run]
+    if missing:
+        raise ValueError(f'Predictions lack {missing}; rerun scripts/ijf_collect_predictions.py --overwrite.')
+    masks = regime_masks(
+        run['origin_rolling_vol_20'], run.get('realized_return', run['target']),
+        float(run[VOL_THRESHOLD_KEY]), float(run[DOWNSIDE_THRESHOLD_KEY]),
+    )
+    return {'all': masks['full'], 'high_vol': masks['high_volatility'], 'downside_tail': masks['downside_tail']}
 
 
 def window_losses(run: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
@@ -358,7 +375,7 @@ def stress_table(comparisons: pd.DataFrame, out: Path) -> None:
     if rows:
         write_table(pd.DataFrame(rows), 'tab_stress_conditional',
                     'Stress-conditional differences (seed-pooled). High vol.: trailing 20-day volatility at the forecast origin $\\geq$ 80th '
-                    'percentile of the training split (ex ante). Worst 20\\%/5\\%: realized 5-day return in the lowest 20\\%/5\\% of test targets. '
+                    'percentile over the validation origins. Downside tail: realized 5-day return $\\leq$ 20th percentile of validation returns. '
                     'Stars: moving-block bootstrap (block 10) two-sided p (* 10\\%, ** 5\\%, *** 1\\%), unadjusted.', out)
     # Full numeric version with CIs for the supplement.
     full = comparisons[(comparisons.seed == 'pooled') & comparisons.subset.isin(SUBSETS)]
