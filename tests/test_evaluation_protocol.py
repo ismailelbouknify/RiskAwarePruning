@@ -14,7 +14,7 @@ import torch
 
 from riskaware_pruning.evaluation.block_bootstrap import circular_block_counts, normalized_weights, romano_wolf
 from riskaware_pruning.evaluation.regimes import (
-    common_origins, regime_masks, split_origin_mask, validation_thresholds,
+    align_runs, common_origins, regime_masks, split_origin_mask, validation_thresholds,
 )
 
 
@@ -50,6 +50,11 @@ class RegimeTest(unittest.TestCase):
         self.assertEqual(masks['high_volatility'].tolist(), [False, True])
         self.assertEqual(masks['downside_tail'].tolist(), [True, False])
         self.assertEqual(common_origins([['1', '2', '3'], ['3', '2']]), ['2', '3'])
+        runs = {'a': {'origin_date': np.array(['1', '2', '3']), 'x': np.arange(3)},
+                'b': {'origin_date': np.array(['2', '3']), 'x': np.arange(2), 't': np.float64(7)}}
+        aligned = align_runs(runs, common_origins(run['origin_date'] for run in runs.values()))
+        self.assertEqual(aligned['a']['x'].tolist(), [1, 2])
+        self.assertEqual(float(aligned['b']['t']), 7.0)
 
 
 class BootstrapTest(unittest.TestCase):
@@ -190,12 +195,46 @@ class ArchitectureWideTest(unittest.TestCase):
 
 
 class CalibrationBudgetTest(unittest.TestCase):
-    def test_archived_budgets_are_preserved(self) -> None:
+    def test_taylor_and_riskaware_share_the_validation_budget(self) -> None:
         from riskaware_pruning.pruning.registry import load_method_config
 
         config_dir = Path(__file__).resolve().parents[1] / 'configs' / 'pruning'
-        self.assertEqual(load_method_config('Taylor', config_dir)['calibration_batches'], 8)
-        self.assertEqual(load_method_config('RiskAwareTaylor', config_dir)['calibration_batches'], 32)
+        for method in ('Taylor', 'RiskAwareTaylor'):
+            config = load_method_config(method, config_dir)
+            self.assertEqual(config['calibration_batches'], 32)
+            self.assertEqual(config['calibration_split'], 'val')
+
+    def test_archived_results_are_not_current(self) -> None:
+        from riskaware_pruning.study import EXPERIMENT_PROTOCOL, is_current_protocol
+
+        self.assertFalse(is_current_protocol(None))
+        self.assertFalse(is_current_protocol({'status': 'completed', 'pruning_device': 'cpu'}))
+        row = {'experiment_protocol': EXPERIMENT_PROTOCOL, 'pruning_device': 'cuda'}
+        self.assertTrue(is_current_protocol(row, 'cuda'))
+        self.assertFalse(is_current_protocol(row, 'cpu'))
+
+
+class RobustnessAnalysisTest(unittest.TestCase):
+    def test_uses_stored_thresholds(self) -> None:
+        from scripts.robustness_analysis import subset_masks
+
+        run = {'target': np.array([-0.03, 0.0, 0.1]), 'origin_rolling_vol_20': np.array([0.1, 0.5, 0.2]),
+               'val_vol_threshold': np.float64(0.4), 'val_downside_threshold': np.float64(-0.02)}
+        masks = subset_masks(run)
+        self.assertEqual(masks['high_vol'].tolist(), [False, True, False])
+        self.assertEqual(masks['downside_tail'].tolist(), [True, False, False])
+        with self.assertRaisesRegex(ValueError, 'collect_predictions'):
+            subset_masks({k: v for k, v in run.items() if k != 'val_vol_threshold'})
+
+
+class PruningDeviceTest(unittest.TestCase):
+    def test_pruning_follows_the_run_device_except_depgraph(self) -> None:
+        from riskaware_pruning.pruning.pipeline import PipelineOptions, _pruning_device
+
+        cuda, cpu = torch.device('cuda'), torch.device('cpu')
+        self.assertEqual(_pruning_device('Taylor', PipelineOptions(device=cuda)), cuda)
+        self.assertEqual(_pruning_device('DepGraph', PipelineOptions(device=cuda)), cpu)
+        self.assertEqual(_pruning_device('Taylor', PipelineOptions(device=cuda, pruning_device=cpu)), cpu)
 
 
 if __name__ == '__main__':

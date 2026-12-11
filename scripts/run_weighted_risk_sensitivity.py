@@ -20,7 +20,7 @@ pruned model on the test split with the pipeline's `evaluate_checkpoint`.
 Taylor and RiskAwareTaylor(lambda=1) are re-run only to verify that the
 existing paper results reproduce before they are reused.
 
-Resume-safe: each run writes `result.json` atomically under
+Resume-safe (archived-protocol runs are recomputed): each run writes `result.json` atomically under
 `outputs/weighted_risk_sensitivity/runs/{dataset}/{model}/seed_{seed}/{run}/`
 and completed runs are skipped. Paper results are never touched.
 
@@ -53,6 +53,7 @@ _TSLIB_ROOT = PROJECT_ROOT / 'external' / 'Time-Series-Library'
 if _TSLIB_ROOT.exists() and str(_TSLIB_ROOT) not in sys.path:
     sys.path.insert(0, str(_TSLIB_ROOT))
 
+from riskaware_pruning.study import EXPERIMENT_PROTOCOL, is_current_protocol  # noqa: E402
 from train_all_models import DATASETS, MODELS  # noqa: E402
 
 OUT_ROOT = PROJECT_ROOT / 'outputs' / 'weighted_risk_sensitivity'
@@ -204,7 +205,7 @@ class TripleRunner:
     def _calibration(self, dense_payload: dict[str, Any], method_config: dict[str, Any]) -> list[dict[str, Any]]:
         from riskaware_pruning.pruning.pipeline import _calibration_batches
 
-        key = (str(method_config.get('calibration_split', 'val')), int(method_config.get('calibration_batches', 8)))
+        key = (str(method_config.get('calibration_split', 'val')), int(method_config.get('calibration_batches', 32)))
         if key not in self._calibration_cache:
             self._calibration_cache[key] = _calibration_batches(dense_payload, self.options, method_config)
         return self._calibration_cache[key]
@@ -221,7 +222,7 @@ class TripleRunner:
 
         from riskaware_pruning.evaluation.evaluate import evaluate_checkpoint
         from riskaware_pruning.pruning.methods import PruningContext
-        from riskaware_pruning.pruning.pipeline import PRUNING_DEVICE, _load_model_for_pruning, _save_pruned_checkpoint
+        from riskaware_pruning.pruning.pipeline import _load_model_for_pruning, _save_pruned_checkpoint
         from riskaware_pruning.pruning.registry import get_pruning_method
         from riskaware_pruning.utils.io import write_json
         from riskaware_pruning.utils.seed import configure_deterministic_evaluation
@@ -230,7 +231,7 @@ class TripleRunner:
         out_dir = self.dir / name
         result_path = out_dir / 'result.json'
         previous = _read_json(result_path)
-        if previous and previous.get('status') == 'completed' and not self.args.force:
+        if previous and previous.get('status') == 'completed' and not self.args.force and is_current_protocol(previous, self.options.pruning_device.type):
             print(f'[{self._tag()}] {name}: already completed -> skip (resume)')
             return previous
 
@@ -243,6 +244,8 @@ class TripleRunner:
             'lambda': lam,
             'pruning_rate': PRUNING_RATE,
             'device': self.options.device.type,
+            'experiment_protocol': EXPERIMENT_PROTOCOL,
+            'pruning_device': self.options.pruning_device.type,
             'eval_split': EVAL_SPLIT,
             'dense_checkpoint_path': str(context.checkpoint_path),
             'dense_consistency': context.status,
@@ -259,7 +262,7 @@ class TripleRunner:
                 model_display=self.model_display,
                 model_key=self.model_key,
                 seed=self.seed,
-                device=PRUNING_DEVICE,
+                device=self.options.pruning_device,
                 method_config=method_config,
                 calibration_batches=self._calibration(dense_payload, method_config),
             )
@@ -290,7 +293,7 @@ class TripleRunner:
             {
                 'status': 'completed',
                 'calibration_split': str(method_config.get('calibration_split', 'val')),
-                'calibration_batches_config': int(method_config.get('calibration_batches', 8)),
+                'calibration_batches_config': int(method_config.get('calibration_batches', 32)),
                 'calibration_batches_used': len(pruning_context.calibration_batches),
                 'method_config_overrides': overrides,
                 'mse': evaluation.get('mse'),
@@ -321,7 +324,7 @@ class TripleRunner:
         and calibration-batch count). Score-only: no evaluation."""
         from riskaware_pruning.pruning.groups import select_groups_parameter_matched
         from riskaware_pruning.pruning.methods import PruningContext, _discover, taylor_group_scores
-        from riskaware_pruning.pruning.pipeline import PRUNING_DEVICE, _load_model_for_pruning
+        from riskaware_pruning.pruning.pipeline import _load_model_for_pruning
         from riskaware_pruning.pruning.risk_aware_taylor_v2 import _jaccard, _spearman
         from riskaware_pruning.pruning.risk_aware_taylor_v3 import _difference_unique_risk, _zero_floor_rank_normalize
         from riskaware_pruning.pruning.weighted_risk_taylor import DEFAULTS as WEIGHTED_DEFAULTS
@@ -330,7 +333,7 @@ class TripleRunner:
 
         path = self.dir / 'diagnostics.json'
         previous = _read_json(path)
-        if previous and previous.get('status') == 'completed' and sorted(previous.get('lambdas', [])) == sorted(lambdas) and not self.args.force:
+        if previous and previous.get('status') == 'completed' and sorted(previous.get('lambdas', [])) == sorted(lambdas) and not self.args.force and is_current_protocol(previous, self.options.pruning_device.type):
             print(f'[{self._tag()}] diagnostics: already completed -> skip (resume)')
             return
         import torch
@@ -344,7 +347,7 @@ class TripleRunner:
         def ctx(config: dict[str, Any]) -> PruningContext:
             return PruningContext(
                 dataset=self.dataset, model_display=self.model_display, model_key=self.model_key, seed=self.seed,
-                device=PRUNING_DEVICE, method_config=config, calibration_batches=self._calibration(dense_payload, config),
+                device=self.options.pruning_device, method_config=config, calibration_batches=self._calibration(dense_payload, config),
             )
 
         ra_ctx, taylor_ctx = ctx(ra_config), ctx(taylor_config)
@@ -370,6 +373,7 @@ class TripleRunner:
         pred_sel = select(pred_rank)
         record: dict[str, Any] = {
             'dataset': self.dataset, 'model': self.model_display, 'seed': self.seed, 'status': 'completed',
+            'experiment_protocol': EXPERIMENT_PROTOCOL, 'pruning_device': self.options.pruning_device.type,
             'lambdas': list(lambdas), 'total_groups': len(groups), 'dense_all_zero_groups': len(dense_zero_groups),
             'taylor_calibration_batches': len(taylor_ctx.calibration_batches),
             'riskaware_calibration_batches': len(ra_ctx.calibration_batches),
@@ -416,7 +420,7 @@ class TripleRunner:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--device', default='cuda', help='cuda (matches the existing paper results) or cpu.')
+    parser.add_argument('--device', default='cuda', help='Pruning and evaluation device: cuda (study protocol) or cpu.')
     parser.add_argument('--seeds', nargs='+', type=int, default=list(SEEDS))
     parser.add_argument('--datasets', nargs='+', default=[d for d, _ in DATASETS])
     parser.add_argument('--models', nargs='+', default=list(BROAD_MODELS))

@@ -15,13 +15,10 @@ No training, fine-tuning, or test-set evaluation is performed.
 
 Timed methods (`--methods`):
 - Random, Magnitude, LAMP: as registered.
-- Taylor: as registered, on the SAME calibration batches as RiskAwareTaylor
-  (`calibration_batches` from configs/pruning/risk_aware_taylor.yaml).
+- Taylor: as registered, on the same calibration batches as RiskAwareTaylor
+  (both configs request 32; the run stops if they differ).
 - RiskAwareTaylor: as registered (includes the diagnostic baseline-Taylor
   pass it computes for its reporting columns).
-- Taylor@cfg (supplementary): Taylor on the first `calibration_batches` of
-  configs/pruning/taylor.yaml (the setting used to produce the paper's Taylor
-  checkpoints).
 - RiskAwareTaylor-CriterionOnly (supplementary): the same S_RA computation
   without the diagnostic Taylor pass / Spearman / Jaccard reporting; its mask
   is checked to be identical to RiskAwareTaylor's.
@@ -63,7 +60,7 @@ if DEFAULT_TSLIB_ROOT.exists() and str(DEFAULT_TSLIB_ROOT) not in sys.path:
 from train_all_models import DATASETS, MODELS  # noqa: E402
 
 MAIN_METHODS = ['Random', 'Magnitude', 'LAMP', 'Taylor', 'RiskAwareTaylor']
-SUPPLEMENTARY_METHODS = ['Taylor@cfg', 'RiskAwareTaylor-CriterionOnly']
+SUPPLEMENTARY_METHODS = ['RiskAwareTaylor-CriterionOnly']
 SUMMARY_PREFIX = {
     'Random': 'random',
     'Magnitude': 'magnitude',
@@ -90,7 +87,7 @@ def parse_args() -> argparse.Namespace:
     run.add_argument('--batch_size', type=int, default=32)
     run.add_argument('--max_calibration_batches', type=int, default=32)
     run.add_argument('--repeats', type=int, default=5)
-    run.add_argument('--fidelity_device', default='cpu', help="Untimed mask-fidelity audit device ('none' to skip).")
+    run.add_argument('--fidelity_device', default='none', help="Second device for an untimed mask-fidelity audit, e.g. cpu ('none' to skip).")
     run.add_argument('--output_dir', default=str(DEFAULT_OUT))
 
     summ = sub.add_parser('summarize', help='Build summary CSVs, LaTeX table, and sanity report.')
@@ -337,8 +334,9 @@ def run(args: argparse.Namespace) -> int:
                 options = PipelineOptions(device=torch.device('cpu'), seed=args.seed, batch_size=args.batch_size)
                 cfg_ra = load_method_config('RiskAwareTaylor', config_dir)
                 cfg_taylor = load_method_config('Taylor', config_dir)
-                n_ra = min(int(cfg_ra.get('calibration_batches', 8)), args.max_calibration_batches)
-                n_taylor_cfg = min(int(cfg_taylor.get('calibration_batches', 8)), args.max_calibration_batches)
+                n_ra = min(int(cfg_ra.get('calibration_batches', 32)), args.max_calibration_batches)
+                if cfg_taylor.get('calibration_batches', 32) != cfg_ra.get('calibration_batches', 32):
+                    raise ValueError('Taylor and RiskAwareTaylor must request the same calibration_batches.')
                 assert str(cfg_ra.get('calibration_split', 'val')) == 'val'
                 assert str(cfg_taylor.get('calibration_split', 'val')) == 'val'
                 calib_cpu = _calibration_batches(payload, options, {**cfg_ra, 'calibration_batches': n_ra})
@@ -363,7 +361,6 @@ def run(args: argparse.Namespace) -> int:
                 'LAMP': (get_pruning_method('LAMP'), load_method_config('LAMP', config_dir), None),
                 'Taylor': (get_pruning_method('Taylor'), cfg_taylor, calib),
                 'RiskAwareTaylor': (get_pruning_method('RiskAwareTaylor'), cfg_ra, calib),
-                'Taylor@cfg': (get_pruning_method('Taylor'), cfg_taylor, calib[:n_taylor_cfg]),
                 'RiskAwareTaylor-CriterionOnly': (_ra_criterion_only, cfg_ra, calib),
             }
             methods = [m for m in args.methods if m in method_specs]
@@ -389,7 +386,7 @@ def run(args: argparse.Namespace) -> int:
                     outcome = fn(target_model, args.rate, context)
                 return outcome, captured.getvalue()
 
-            # ---- reference masks from the manuscript's saved pruned checkpoints
+            # ---- reference masks from the saved pruned checkpoints
             saved_masks: dict[str, set | None] = {}
             for method in ('Random', 'Magnitude', 'LAMP', 'Taylor', 'RiskAwareTaylor'):
                 saved = (PROJECT_ROOT / 'outputs' / 'pruned_checkpoints' / dataset / model_display / method
@@ -401,7 +398,7 @@ def run(args: argparse.Namespace) -> int:
                     saved_masks[method] = None
             dense_zero = _zeroed_group_keys({k: v.cpu() for k, v in dense_state.items()}, groups)
 
-            # ---- untimed mask-fidelity audit on the manuscript device (CPU)
+            # ---- untimed mask-fidelity audit on a second device (--fidelity_device)
             fidelity: dict[str, set] = {}
             if fidelity_device is not None:
                 cpu_model, _ = load_model_from_checkpoint(checkpoint, model_name=model_key, device=fidelity_device,
@@ -452,7 +449,7 @@ def run(args: argparse.Namespace) -> int:
                     )
                     mask = _zeroed_group_keys({k: v.cpu() for k, v in state.items()}, groups) - dense_zero
                     warm_masks[method] = mask
-                    ref_name = {'Taylor@cfg': 'Taylor', 'RiskAwareTaylor-CriterionOnly': 'RiskAwareTaylor'}.get(method, method)
+                    ref_name = {'RiskAwareTaylor-CriterionOnly': 'RiskAwareTaylor'}.get(method, method)
                     ref = saved_masks.get(ref_name)
                     ref = None if ref is None else ref - dense_zero
                     row.update({
@@ -468,8 +465,8 @@ def run(args: argparse.Namespace) -> int:
                         'model_training_mode_after': model.training,
                         'nonzeroed_params_unchanged': unchanged_or_zero,
                         'mask_hash_gpu': _key_hash(mask),
-                        'jaccard_gpu_vs_manuscript': _jaccard(mask, ref) if ref is not None else math.nan,
-                        'jaccard_cpu_vs_manuscript': (
+                        'jaccard_gpu_vs_saved': _jaccard(mask, ref) if ref is not None else math.nan,
+                        'jaccard_cpu_vs_saved': (
                             _jaccard(fidelity[method], ref) if ref is not None and method in fidelity else math.nan
                         ),
                         'jaccard_gpu_vs_cpu': _jaccard(mask, fidelity[method]) if method in fidelity else math.nan,
@@ -482,8 +479,8 @@ def run(args: argparse.Namespace) -> int:
                 audit_rows.append(row)
                 print(f'[{tag}] warm-up {method}: ' + json.dumps(
                     {k: row.get(k) for k in ('status', 'warmup_seconds', 'gradient_objectives', 'calibration_batches',
-                                             'achieved_parameter_sparsity', 'jaccard_gpu_vs_manuscript',
-                                             'jaccard_cpu_vs_manuscript', 'error')}, default=str), flush=True)
+                                             'achieved_parameter_sparsity', 'jaccard_gpu_vs_saved',
+                                             'jaccard_cpu_vs_saved', 'error')}, default=str), flush=True)
             if 'RiskAwareTaylor' in warm_masks and 'RiskAwareTaylor-CriterionOnly' in warm_masks:
                 same = warm_masks['RiskAwareTaylor'] == warm_masks['RiskAwareTaylor-CriterionOnly']
                 for row in audit_rows[-len(methods):]:
@@ -588,17 +585,13 @@ def summarize(args: argparse.Namespace) -> int:
                 key = (ds, arch, method)
                 return (stats.loc[key, 'mean'], stats.loc[key, 'sd']) if key in stats.index else (math.nan, math.nan)
 
-            t_cfg, t_cfg_sd = m('Taylor@cfg')
             ra_c, ra_c_sd = m('RiskAwareTaylor-CriterionOnly')
             ds_key = 'SP500' if ds == 'SP500' else 'BTCUSD'
             a = audit[(audit.dataset == ds_key) & (audit.architecture == arch)].set_index('method')
             supp_rows.append({
                 'dataset': ds, 'architecture': arch,
                 'calibration_batches_matched': a.loc['Taylor', 'calibration_batches'] if 'Taylor' in a.index else math.nan,
-                'calibration_batches_taylor_cfg': a.loc['Taylor@cfg', 'calibration_batches'] if 'Taylor@cfg' in a.index else math.nan,
-                'taylor_cfg_mean_s': t_cfg, 'taylor_cfg_sd_s': t_cfg_sd,
                 'ra_criterion_only_mean_s': ra_c, 'ra_criterion_only_sd_s': ra_c_sd,
-                'ra_vs_taylor_cfg_ratio': row['riskawaretaylor_mean_s'] / t_cfg,
                 'ra_criterion_only_vs_taylor_ratio': ra_c / row['taylor_mean_s'],
                 'ra_criterion_only_vs_taylor_overhead_pct': 100.0 * (ra_c / row['taylor_mean_s'] - 1.0),
                 'diagnostic_share_of_ra_pct': 100.0 * (1.0 - ra_c / row['riskawaretaylor_mean_s']),
@@ -623,7 +616,6 @@ def summarize(args: argparse.Namespace) -> int:
         describe(summary['ra_vs_taylor_overhead_pct'], 'ra_vs_taylor_overhead_pct'),
         describe(summary['ra_vs_taylor_ratio'], 'ra_vs_taylor_ratio'),
         describe(supplementary['ra_criterion_only_vs_taylor_overhead_pct'], 'ra_criterion_only_vs_taylor_overhead_pct'),
-        describe(supplementary['ra_vs_taylor_cfg_ratio'], 'ra_vs_taylor_cfg_ratio'),
     ])
     for ds in order_ds:
         sub = summary[summary.dataset == ds]['ra_vs_taylor_overhead_pct']
@@ -713,13 +705,13 @@ def summarize(args: argparse.Namespace) -> int:
         if math.isfinite(r.ra_vs_taylor_ratio) and r.ra_vs_taylor_ratio < 1.0:
             anomalies.append(f'{r.dataset}/{r.architecture}: RiskAwareTaylor faster than Taylor (ratio {r.ra_vs_taylor_ratio:.2f})')
 
-    fidelity_cols = ['dataset', 'architecture', 'method', 'calibration_batches', 'jaccard_cpu_vs_manuscript',
-                     'jaccard_gpu_vs_manuscript', 'jaccard_gpu_vs_cpu']
+    fidelity_cols = ['dataset', 'architecture', 'method', 'calibration_batches', 'jaccard_cpu_vs_saved',
+                     'jaccard_gpu_vs_saved', 'jaccard_gpu_vs_cpu']
     fidelity = audit[[c for c in fidelity_cols if c in audit.columns]]
     report = ['# Pruning runtime benchmark: sanity checks', '']
     report += [f'- [{"PASS" if ok else "FAIL"}] {name}' + (f' ({note})' if note else '') for name, ok, note in checks]
     report += ['', '## Anomalies / failures', ''] + ([f'- {a}' for a in anomalies] or ['- none'])
-    report += ['', '## Mask fidelity vs manuscript checkpoints (Jaccard of zeroed-group sets)', '',
+    report += ['', '## Mask fidelity vs saved pruned checkpoints (Jaccard of zeroed-group sets)', '',
                '```', fidelity.to_string(index=False, float_format=lambda v: f'{v:.4f}'), '```']
     (out_dir / 'pruning_runtime_sanity.md').write_text('\n'.join(report) + '\n')
     print('\n'.join(report))

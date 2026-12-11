@@ -5,5 +5,5 @@ scoring: first_order_taylor_group_sum_squared  # sum((weight * grad)^2) per grou
 keep_at_least_one_group_per_module: true
 min_groups_per_module: 2
 calibration_split: val  # never the test split: pruning scores must not see test data
-calibration_batches: 8
+calibration_batches: 32  # as risk_aware_taylor.yaml; all available if fewer (24 on S&P 500)
 note: weights_masked_or_zeroed_without_physical_parameter_removal

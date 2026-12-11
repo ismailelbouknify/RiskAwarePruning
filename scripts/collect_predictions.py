@@ -89,10 +89,12 @@ def checkpoint_path(method: str, dataset: str, model: str, seed: int) -> Path:
     return root / 'pruned_checkpoints' / dataset / model / method / f'rate_{RATE:g}_seed_{seed}' / 'model.pt'
 
 
-def is_current(path: Path) -> bool:
-    """False for missing files and for files that predate the validation thresholds."""
+def is_current(path: Path, checkpoint: Path | None = None) -> bool:
+    """False for missing files and files older than the validation thresholds or than their checkpoint."""
     if not path.exists():
         return False
+    if checkpoint is not None and checkpoint.exists() and checkpoint.stat().st_mtime > path.stat().st_mtime:
+        return False  # the checkpoint was regenerated
     with np.load(path) as data:
         return VOL_THRESHOLD_KEY in data.files and DOWNSIDE_THRESHOLD_KEY in data.files
 
@@ -201,7 +203,7 @@ def main() -> int:
                     out = prediction_path(device.type, dataset, model, method, seed)
                     path = checkpoint_path(method, dataset, model, seed)
                     try:
-                        if is_current(out) and not args.overwrite:
+                        if is_current(out, path) and not args.overwrite:
                             row['status'] = 'cached'
                         elif not path.exists():
                             row['status'] = 'missing'
@@ -214,7 +216,7 @@ def main() -> int:
                             np.savez(out, **result)
                             out.with_suffix('.json').write_text(json.dumps(meta, indent=2, default=str))
                             row['status'] = 'completed'
-                        if is_current(out):
+                        if is_current(out, path):
                             data = np.load(out)
                             meta = json.loads(out.with_suffix('.json').read_text())
                             row.update(protocol_financial_metrics(torch.from_numpy(data['prediction']), torch.from_numpy(data['target']), meta['horizon']))

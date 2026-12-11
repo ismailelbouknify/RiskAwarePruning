@@ -2,8 +2,9 @@
 """Calibration-matched comparison of PredictiveOnly, Weighted-risk and RiskAwareTaylor.
 
 All three methods score groups on the same validation batches (at most 32), so
-their differences are not due to calibration budget. The Taylor baseline, with
-its original 8 batches, is therefore not part of this comparison.
+their differences are not due to calibration budget. The Taylor baseline uses
+the same batches but the squared first-order term, so PredictiveOnly (absolute
+term) is the comparator that isolates the risk term.
 
 PredictiveOnly is RiskAwareTaylor at lambda = 0; Weighted-risk and
 RiskAwareTaylor use lambda = 1. The grid is 3 methods x 2 datasets x 7

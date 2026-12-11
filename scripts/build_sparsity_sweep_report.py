@@ -225,6 +225,7 @@ def validation_report(runs: pd.DataFrame) -> tuple[str, int]:
 
     from riskaware_pruning.pruning.risk_aware_taylor_v3 import DEFAULTS
     from riskaware_pruning.pruning.registry import load_method_config
+    from riskaware_pruning.study import EXPERIMENT_PROTOCOL
 
     failures: list[str] = []
     lines = [f'Sparsity-sweep validation report ({datetime.now(timezone.utc).isoformat()})', '']
@@ -326,20 +327,17 @@ def validation_report(runs: pd.DataFrame) -> tuple[str, int]:
         failures.append('achieved sparsity outside tolerance')
     lines.append('')
 
-    # 10. Metric code unchanged.
-    lines.append('[10] Metric / evaluation code unchanged (not modified by this experiment)')
-    reused_time = datetime(2026, 9, 21, tzinfo=timezone.utc)
+    # 10. Code and configuration fingerprints, and one protocol for every run.
+    lines.append('[10] Metric / evaluation code and configuration fingerprints')
     for rel in ['src/riskaware_pruning/training/metrics.py', 'src/riskaware_pruning/evaluation/evaluate.py', 'src/riskaware_pruning/pruning/pipeline.py',
                 'src/riskaware_pruning/pruning/methods.py', 'src/riskaware_pruning/pruning/risk_aware_taylor_v3.py', 'src/riskaware_pruning/pruning/groups.py',
                 'src/riskaware_pruning/data/datasets.py', 'src/riskaware_pruning/data/splits.py', 'configs/pruning/risk_aware_taylor.yaml',
                 'configs/pruning/taylor.yaml', 'configs/pruning/magnitude.yaml']:
-        p = PROJECT_ROOT / rel
-        mtime = datetime.fromtimestamp(p.stat().st_mtime, tz=timezone.utc)
-        ok = mtime < reused_time
-        lines.append(f'  {rel}: sha256[:16]={_sha256(p)} mtime={mtime:%Y-%m-%d %H:%M} '
-                     f'(predates the reused 20% runs of 2026-09-21: {ok})')
-        if not ok:
-            failures.append(f'{rel} modified after the reused 20% runs')
+        lines.append(f'  {rel}: sha256[:16]={_sha256(PROJECT_ROOT / rel)}')
+    stale = completed if 'experiment_protocol' not in completed else completed[completed['experiment_protocol'] != EXPERIMENT_PROTOCOL]
+    lines.append(f'  runs not produced under protocol {EXPERIMENT_PROTOCOL}: {len(stale)} -> {"PASS" if stale.empty else "FAIL"}')
+    if not stale.empty:
+        failures.append('runs from the archived protocol present')
     lines.append('')
 
     # 11. RiskAwareTaylor configuration.

@@ -9,7 +9,7 @@ upserted into `outputs/all_model_results_pruning.csv` and the legacy raw CSV.
 
 Example:
     python scripts/prune.py --dataset SP500 --model TimeMixer \
-        --method Magnitude --pruning_rate 0.2 --seed 42 --device cpu
+        --method Magnitude --pruning_rate 0.2 --seed 42 --device cuda
 """
 
 from __future__ import annotations
@@ -35,7 +35,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--method', '--pruner', dest='method', required=True)
     parser.add_argument('--pruning_rate', '--sparsity', dest='pruning_rate', type=float, required=True)
     parser.add_argument('--seed', type=int, default=42)
-    parser.add_argument('--device', default='cpu')
+    parser.add_argument('--device', default='cuda', help='Evaluation and profiling device: cuda (study protocol) or cpu.')
+    parser.add_argument('--pruning_device', default=None, help='Device for scoring and masking (default: same as --device).')
     parser.add_argument('--checkpoint', default=None, help='Dense checkpoint path (default: registered checkpoint).')
     parser.add_argument('--batch_size', type=int, default=32)
     parser.add_argument('--latency_repeats', type=int, default=100)
@@ -53,15 +54,13 @@ def main() -> int:
     from run_pruning_from_checkpoints import CUDA_DETERMINISM_WARNING, _resolve_selection
     from train_all_models import DATASETS, MODELS
 
-    from riskaware_pruning.utils.device import require_cuda_determinism_env, resolve_device
+    from riskaware_pruning.utils.device import resolve_run_devices
 
-    device = resolve_device(args.device)
-    if device.type == 'cuda':
-        try:
-            require_cuda_determinism_env(device)
-        except RuntimeError as exc:
-            print(f'WARNING: {CUDA_DETERMINISM_WARNING}')
-            raise SystemExit(str(exc)) from exc
+    try:
+        device, pruning_device = resolve_run_devices(args.device, args.pruning_device)
+    except RuntimeError as exc:
+        print(f'WARNING: {CUDA_DETERMINISM_WARNING}')
+        raise SystemExit(str(exc)) from exc
 
     from riskaware_pruning.pruning.pipeline import (
         PipelineOptions,
@@ -91,6 +90,7 @@ def main() -> int:
         energy_batches=args.energy_batches,
         regenerate_dense_references=args.regenerate_dense_references,
         config_dir=PROJECT_ROOT / 'configs' / 'pruning',
+        pruning_device=pruning_device,
     )
 
     if args.checkpoint is not None:

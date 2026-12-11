@@ -17,7 +17,7 @@ Outputs:
     outputs/physical_realization/experiment_b_results.csv (+ summary.md)
 
 Example:
-    python scripts/physical_realization.py --datasets SP500 --models LSTM --methods Random
+    CUBLAS_WORKSPACE_CONFIG=:4096:8 python scripts/physical_realization.py --datasets SP500 --models LSTM --methods Random
 """
 
 from __future__ import annotations
@@ -67,7 +67,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--methods', nargs='+', default=None, help='Default: the 5 main methods.')
     parser.add_argument('--pruning_rate', type=float, default=0.2)
     parser.add_argument('--seed', type=int, default=42)
-    parser.add_argument('--device', default='cpu')
+    parser.add_argument('--device', default='cuda', help='Equivalence, evaluation and profiling device: cuda (study protocol) or cpu.')
     parser.add_argument('--batch_size', type=int, default=32)
     parser.add_argument('--atol', type=float, default=EQUIVALENCE_ATOL, help='May tighten, never loosen, the 1e-5 tolerance.')
     parser.add_argument('--latency_warmup', type=int, default=20)
@@ -507,12 +507,13 @@ def main() -> int:
     from riskaware_pruning.pruning.pipeline import PipelineOptions, _example_batch, dense_checkpoint_path
     from riskaware_pruning.pruning.registry import MAIN_METHODS, canonical_method_name
     from riskaware_pruning.training.trainer import move_batch_to_device
-    from riskaware_pruning.utils.device import resolve_device
+    from riskaware_pruning.utils.device import gpu_description, resolve_run_devices
     from riskaware_pruning.utils.seed import configure_deterministic_evaluation
 
-    device = resolve_device(args.device)
-    if device.type != 'cpu':
-        raise SystemExit('Experiment B is run on CPU (the recommended final-results device).')
+    try:
+        device, _ = resolve_run_devices(args.device)
+    except RuntimeError as exc:
+        raise SystemExit(str(exc)) from exc
     configure_deterministic_evaluation()
     options = PipelineOptions(
         output_root=Path(args.output_root),
@@ -529,6 +530,8 @@ def main() -> int:
     environment = {
         'hostname': platform.node(),
         'processor': platform.processor(),
+        'device': device.type,
+        'gpu_name': gpu_description(device),
         'torch': torch.__version__,
         'torch_threads_default': torch.get_num_threads(),
         'mkldnn_enabled': torch.backends.mkldnn.enabled,

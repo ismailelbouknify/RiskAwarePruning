@@ -40,6 +40,8 @@ if str(PROJECT_ROOT) not in sys.path:
 if str(PROJECT_ROOT / 'src') not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / 'src'))
 
+from riskaware_pruning.study import warn_if_archived  # noqa: E402
+
 MAIN_CSV = PROJECT_ROOT / 'outputs' / 'all_model_results_pruning.csv'
 
 ABLATION_METHOD_TO_VARIANT = {
@@ -67,6 +69,7 @@ def _load_main() -> pd.DataFrame:
     if not MAIN_CSV.exists():
         raise SystemExit(f'{MAIN_CSV} does not exist yet.')
     df = pd.read_csv(MAIN_CSV)
+    warn_if_archived(df, MAIN_CSV)
     df['pruning_rate'] = pd.to_numeric(df['pruning_rate'], errors='coerce')
     df['seed'] = pd.to_numeric(df['seed'], errors='coerce')
     return df

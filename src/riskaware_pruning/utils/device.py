@@ -6,7 +6,7 @@ import os
 
 import torch
 
-# CPU is the recommended device for final results (see AGENTS.md). These are the
+# The study protocol runs on an NVIDIA GPU (see REPRODUCIBILITY.md). These are the
 # only two values NVIDIA documents as making cuBLAS matmul/attention kernels
 # deterministic; see https://docs.nvidia.com/cuda/cublas/index.html#results-reproducibility
 VALID_CUBLAS_WORKSPACE_CONFIGS = frozenset({':4096:8', ':16:8'})
@@ -33,8 +33,7 @@ def require_cuda_determinism_env(device: torch.device) -> None:
     attention-heavy models (Informer, TimesNet): a full, expensive dense re-evaluation
     would run, then fail the strict tolerance check afterwards with a confusing
     mismatch instead of an immediate, actionable error. This check runs before that
-    work starts. CPU is unaffected by this and is the recommended device for final
-    results.
+    work starts. CPU runs are unaffected.
     """
     if device.type != 'cuda':
         return
@@ -47,7 +46,23 @@ def require_cuda_determinism_env(device: torch.device) -> None:
         'kernels, and PyTorch silently falls back to nondeterministic ones without this. '
         'Set it before Python starts, e.g.:\n'
         '  export CUBLAS_WORKSPACE_CONFIG=:4096:8\n'
-        'then re-run this command. CPU is the recommended device for final results and does '
-        'not require this variable -- use --device cpu unless you specifically need CUDA. '
-        'See AGENTS.md for details.'
+        'then re-run this command. --device cpu does not require this variable but is not the '
+        'study protocol; see REPRODUCIBILITY.md.'
     )
+
+
+def resolve_run_devices(device: str, pruning_device: str | None = None) -> tuple[torch.device, torch.device]:
+    """Resolve `(evaluation, pruning)` devices and check that CUDA runs are possible and deterministic."""
+    evaluation = resolve_device(device)
+    pruning = resolve_device(pruning_device) if pruning_device else evaluation
+    for requested in (evaluation, pruning):
+        if requested.type == 'cuda':
+            require_cuda_determinism_env(requested)
+            if not torch.cuda.is_available():
+                raise RuntimeError('CUDA device requested but torch.cuda.is_available() is False.')
+    return evaluation, pruning
+
+
+def gpu_description(device: torch.device) -> str | None:
+    """GPU name for provenance records, or None on CPU."""
+    return torch.cuda.get_device_name(device) if device.type == 'cuda' else None

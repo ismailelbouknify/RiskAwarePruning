@@ -34,6 +34,10 @@ import pandas as pd
 from scipy import stats
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT / 'src') not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT / 'src'))
+
+from riskaware_pruning.study import warn_if_archived  # noqa: E402
 
 DATASETS = {'SP500': 'S&P 500', 'BTCUSD': 'BTC-USD'}
 MODELS = ['TimeMixer', 'TimesNet', 'Informer', 'MultiPatchFormer', 'TFT', 'StockMixer', 'LSTM']
@@ -64,6 +68,7 @@ def load_rows(methods: list[str]) -> pd.DataFrame:
     frames = []
     for seed in SEEDS:
         df = pd.read_csv(seed_csv(seed))
+        warn_if_archived(df, seed_csv(seed))
         df = df[(df['seed'] == seed) & df['dataset'].isin(DATASETS) & df['model'].isin(MODELS)]
         df = df[df['method'].isin(['Dense', *methods])]
         df = df[(df['method'] == 'Dense') | np.isclose(df['pruning_rate'].astype(float), SPARSITY)]

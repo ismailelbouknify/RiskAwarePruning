@@ -41,6 +41,7 @@ if str(PROJECT_ROOT) not in sys.path:
 if str(PROJECT_ROOT / 'src') not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / 'src'))
 
+from riskaware_pruning.study import warn_if_archived  # noqa: E402
 from train_all_models import DATASETS, MODELS  # noqa: E402
 
 OUT_DIR = PROJECT_ROOT / 'outputs' / 'multiseed'
@@ -129,6 +130,7 @@ def load_rows() -> pd.DataFrame:
         if not csv_path.exists():
             raise FileNotFoundError(f'Missing results CSV for seed {seed}: {csv_path}')
         df = pd.read_csv(csv_path)
+        warn_if_archived(df, csv_path)
         df = df[df['seed'] == seed]
         df = df[df['dataset'].isin(DATASET_DISPLAYS) & df['model'].isin(MODEL_DISPLAYS)]
         keep_methods = ['Dense', *METHODS]

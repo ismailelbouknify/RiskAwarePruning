@@ -16,7 +16,7 @@ Stages (all reuse the existing pipeline code unchanged; nothing is retrained):
                `riskaware_pruning.pruning.risk_aware_taylor_v3` does, and write every
                eligible group's |g| and raw scores plus per-run Spearman
                rho(|g|, S_r). Baseline Taylor's own raw score
-               (sum (theta*grad)^2, its own calibration batches) is recorded
+               (sum (theta*grad)^2, same calibration budget) is recorded
                as a supplementary column.
 
   sensitivity  Seed-42 one-shot pruning at 20% parameter-matched sparsity for
@@ -58,6 +58,7 @@ import pandas as pd  # noqa: E402
 import torch  # noqa: E402
 from scipy.stats import spearmanr  # noqa: E402
 
+from riskaware_pruning.study import EXPERIMENT_PROTOCOL, is_current_protocol  # noqa: E402
 from train_all_models import DATASETS, MODELS  # noqa: E402
 
 OUT_ROOT = PROJECT_ROOT / 'outputs' / 'sensitivity' / 'group_size_dependence'
@@ -67,22 +68,28 @@ SEED_ROOTS = {
     123: PROJECT_ROOT / 'outputs' / 'multiseed_runs' / 'seed_123',
     2026: PROJECT_ROOT / 'outputs' / 'multiseed_runs' / 'seed_2026',
 }
+#: Scoring, pruning and evaluation device, set from --device.
+DEVICE = torch.device('cpu')
 COMPONENTS = ('pred', 'stress', 'down', 'pnl')
 RATE = 0.2
 DATASET_LABELS = {'SP500': 'S\\&P 500', 'BTCUSD': 'BTC-USD'}
 DATASET_LABELS_CSV = {'SP500': 'S&P 500', 'BTCUSD': 'BTC-USD'}
 
 
+def _read_meta(path: Path) -> dict[str, Any] | None:
+    return json.loads(path.read_text()) if path.exists() else None
+
+
 def _load(dataset: str, model_display: str, model_key: str, seed: int):
     """Load the saved dense checkpoint for one seed and validate its identity."""
     from riskaware_pruning.evaluation.evaluate import load_model_from_checkpoint
-    from riskaware_pruning.pruning.pipeline import PRUNING_DEVICE, dense_checkpoint_path, validate_checkpoint_identity
+    from riskaware_pruning.pruning.pipeline import dense_checkpoint_path, validate_checkpoint_identity
 
     checkpoint = dense_checkpoint_path(SEED_ROOTS[seed], dataset, model_display)
     if not checkpoint.exists():
         raise FileNotFoundError(checkpoint)
     model, payload = load_model_from_checkpoint(
-        checkpoint, model_name=model_key, device=PRUNING_DEVICE, use_model_object=False
+        checkpoint, model_name=model_key, device=DEVICE, use_model_object=False
     )
     validate_checkpoint_identity(payload, dataset, model_key)
     return checkpoint, model, payload
@@ -90,17 +97,17 @@ def _load(dataset: str, model_display: str, model_key: str, seed: int):
 
 def _context(dataset: str, model_display: str, model_key: str, seed: int, method: str, payload: dict[str, Any]):
     from riskaware_pruning.pruning.methods import PruningContext
-    from riskaware_pruning.pruning.pipeline import PRUNING_DEVICE, PipelineOptions, _calibration_batches
+    from riskaware_pruning.pruning.pipeline import PipelineOptions, _calibration_batches
     from riskaware_pruning.pruning.registry import load_method_config
 
     method_config = load_method_config(method, PROJECT_ROOT / 'configs' / 'pruning')
-    options = PipelineOptions(output_root=SEED_ROOTS[seed], seed=seed)
+    options = PipelineOptions(output_root=SEED_ROOTS[seed], device=DEVICE, seed=seed)
     return PruningContext(
         dataset=dataset,
         model_display=model_display,
         model_key=model_key,
         seed=seed,
-        device=PRUNING_DEVICE,
+        device=DEVICE,
         method_config=method_config,
         calibration_batches=_calibration_batches(payload, options, method_config),
     )
@@ -156,7 +163,7 @@ def run_audit(seeds: list[int], datasets: list[tuple[str, str]], models: list[tu
         for dataset, _ in datasets:
             for model_display, model_key in models:
                 out = raw_dir / f'{dataset}_{model_display}_seed{seed}.csv'
-                if out.exists() and not force:
+                if out.exists() and not force and is_current_protocol(_read_meta(out.with_suffix('.json')), DEVICE.type):
                     print(f'[audit] skip existing {out.name}')
                     continue
                 start = time.time()
@@ -187,6 +194,8 @@ def run_audit(seeds: list[int], datasets: list[tuple[str, str]], models: list[tu
                     'model': model_display,
                     'seed': seed,
                     'checkpoint': str(checkpoint.relative_to(PROJECT_ROOT)),
+                    'experiment_protocol': EXPERIMENT_PROTOCOL,
+                    'pruning_device': DEVICE.type,
                     'calibration_batches_riskaware': len(context.calibration_batches),
                     'calibration_batches_taylor': len(taylor_context.calibration_batches),
                     'n_groups': len(groups),
@@ -407,7 +416,7 @@ def run_sensitivity(seeds: list[int], datasets, models, device: str, force: bool
         for dataset, _ in datasets:
             for model_display, model_key in models:
                 out = sens_dir / f'{dataset}_{model_display}_seed{seed}.json'
-                if out.exists() and not force:
+                if out.exists() and not force and is_current_protocol(_read_meta(out), DEVICE.type):
                     print(f'[sensitivity] skip existing {out.name}')
                     continue
                 start = time.time()
@@ -420,6 +429,8 @@ def run_sensitivity(seeds: list[int], datasets, models, device: str, force: bool
                     'model': model_display,
                     'seed': seed,
                     'device': device,
+                    'experiment_protocol': EXPERIMENT_PROTOCOL,
+                    'pruning_device': DEVICE.type,
                     'pruning_rate': RATE,
                     'checkpoint': str(checkpoint.relative_to(PROJECT_ROOT)),
                     'dense': _metrics(dense),
@@ -580,19 +591,20 @@ def main() -> int:
     parser.add_argument('--seeds', nargs='+', type=int, default=[42, 123, 2026])
     parser.add_argument('--datasets', nargs='+', default=['all'])
     parser.add_argument('--models', nargs='+', default=['all'])
-    parser.add_argument('--device', default='cpu', help='Evaluation device for the sensitivity stage.')
+    parser.add_argument('--device', default='cuda', help='Scoring, pruning and evaluation device.')
     parser.add_argument('--force', action='store_true', help='Recompute outputs that already exist.')
     args = parser.parse_args()
 
+    global DEVICE
     datasets = _select(args.datasets, DATASETS)
     models = _select(args.models, MODELS)
+    if args.stage != 'report':
+        from riskaware_pruning.utils.device import resolve_run_devices
+
+        DEVICE, _ = resolve_run_devices(args.device)
     if args.stage == 'audit':
         run_audit(args.seeds, datasets, models, args.force)
     elif args.stage == 'sensitivity':
-        if args.device.startswith('cuda'):
-            from riskaware_pruning.utils.device import require_cuda_determinism_env
-
-            require_cuda_determinism_env(torch.device(args.device))
         run_sensitivity(args.seeds, datasets, models, args.device, args.force)
     else:
         run_report()

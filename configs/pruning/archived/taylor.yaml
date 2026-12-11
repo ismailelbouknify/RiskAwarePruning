@@ -1,0 +1,12 @@
+# ARCHIVED: conventional Taylor settings behind the original archived results.
+# Never loaded by default; the current configuration is configs/pruning/taylor.yaml.
+# See "Archived results" in REPRODUCIBILITY.md.
+method: Taylor
+mode: masking
+selection_budget: parameter_matched
+scoring: first_order_taylor_group_sum_squared
+keep_at_least_one_group_per_module: true
+min_groups_per_module: 2
+calibration_split: val
+calibration_batches: 8
+note: weights_masked_or_zeroed_without_physical_parameter_removal

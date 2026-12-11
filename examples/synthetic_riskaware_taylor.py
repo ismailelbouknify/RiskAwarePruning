@@ -102,7 +102,7 @@ def main() -> int:
     parser.add_argument('--seed', type=int, default=7)
     parser.add_argument('--epochs', type=int, default=15)
     parser.add_argument('--length', type=int, default=2500, help='Number of simulated daily returns.')
-    parser.add_argument('--calibration_batches', type=int, default=8)
+    parser.add_argument('--calibration_batches', type=int, default=32)
     parser.add_argument('--num_threads', type=int, default=1, help='Torch CPU threads (tiny models run fastest on 1).')
     args = parser.parse_args()
 

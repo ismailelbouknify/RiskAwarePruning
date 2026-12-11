@@ -14,7 +14,7 @@ recorded as failed.
 
 Existing 20% rows in `outputs/all_model_results_pruning.csv` are reused
 (not rerun) when they are provably compatible: completed, same seed, same
-evaluation device, pruned from the same dense checkpoint, and their stored
+evaluation device, current protocol, pruned from the same dense checkpoint, and their stored
 `metrics_pruned.json` matches the CSV row.
 
 Results go only to `outputs/sparsity_sweep/sparsity_sweep_all_runs.csv`
@@ -50,6 +50,7 @@ _TSLIB_ROOT = PROJECT_ROOT / 'external' / 'Time-Series-Library'
 if _TSLIB_ROOT.exists() and str(_TSLIB_ROOT) not in sys.path:
     sys.path.insert(0, str(_TSLIB_ROOT))
 
+from riskaware_pruning.study import EXPERIMENT_PROTOCOL, is_current_protocol  # noqa: E402
 from train_all_models import MODELS  # noqa: E402
 
 DATASETS = ['SP500', 'BTCUSD']
@@ -89,7 +90,7 @@ FIELDS = [
     'budget_error_fraction', 'selected_group_count', 'total_group_count',
     'volatility_window', 'stress_percentile', 'downside_quantile', 'lambda_unique_risk',
     'use_stress', 'use_downside_tail', 'use_pnl_downside',
-    'num_test_examples', 'fine_tuned', 'timestamp',
+    'num_test_examples', 'fine_tuned', 'experiment_protocol', 'pruning_device', 'timestamp',
 ]
 
 
@@ -217,6 +218,8 @@ def _reusable_row(
         return None, f'missing stored metadata/metrics under {out_dir}'
     meta = json.loads(meta_path.read_text())
     metrics = json.loads(metrics_path.read_text())
+    if not is_current_protocol(meta, options.pruning_device.type):
+        return None, 'stored run predates the current protocol or used another pruning device'
     if Path(meta['dense_checkpoint_path']).resolve() != Path(context.checkpoint_path).resolve():
         return None, f'dense checkpoint mismatch: {meta["dense_checkpoint_path"]}'
     if int(meta['seed']) != seed or meta['evaluation_device'] != device:
@@ -295,7 +298,7 @@ def main() -> int:
     )
     main_rows = _read_csv(MAIN_CSV)
     done = {} if args.no_resume else {
-        _row_key(r): r for r in _read_csv(RUNS_CSV) if r['status'] == 'completed'
+        _row_key(r): r for r in _read_csv(RUNS_CSV) if r['status'] == 'completed' and is_current_protocol(r, options.pruning_device.type)
     }
     counts = {'new': 0, 'reused': 0, 'resumed_skip': 0, 'failed': 0}
     _log({'event': 'start', 'args': vars(args), 'device': device.type, 'rat_config': rat_config})
@@ -329,6 +332,7 @@ def main() -> int:
                         'dense_consistency': context.status, 'dense_checkpoint_path': str(context.checkpoint_path),
                         'calibration_split': method_config.get('calibration_split') if method != 'Magnitude' else 'n/a',
                         'calibration_batches_requested': method_config.get('calibration_batches'),
+                        'experiment_protocol': EXPERIMENT_PROTOCOL, 'pruning_device': options.pruning_device.type,
                         'fine_tuned': False, 'timestamp': datetime.now(timezone.utc).isoformat(),
                         **dense, **_risk_columns(method, rat_config),
                     }

@@ -172,7 +172,8 @@ def realize_physical(
             _replace_module(physical, module, _compact_rows(module, kept))
         else:
             raise PhysicalRealizationUnsupportedError(f'{type(module).__name__} groups ({name}) are not supported')
-    return physical.eval()
+    # Index buffers and compact layers are built on CPU; follow the source model's device.
+    return physical.to(next(model.parameters()).device).eval()
 
 
 def selected_groups_from_mask(

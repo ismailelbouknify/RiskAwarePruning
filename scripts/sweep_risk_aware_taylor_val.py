@@ -14,7 +14,7 @@ Writes:
 - outputs/sweeps/risk_aware_taylor_val_sweep_summary.csv (per combo, averaged)
 
 Example:
-    python scripts/sweep_risk_aware_taylor_val.py --seed 42 --device cpu \
+    python scripts/sweep_risk_aware_taylor_val.py --seed 42 --device cuda \
         --datasets SP500 --models TimeMixer TimesNet --pruning_rate 0.2
 """
 
@@ -75,7 +75,7 @@ SUMMARY_FIELDS = [
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--seed', type=int, default=42)
-    parser.add_argument('--device', default='cpu')
+    parser.add_argument('--device', default='cuda', help='Pruning and evaluation device.')
     parser.add_argument('--datasets', nargs='+', default=['SP500'])
     parser.add_argument('--models', nargs='+', default=[display for display, _ in MODELS])
     parser.add_argument('--pruning_rate', type=float, default=0.2)
@@ -118,7 +118,7 @@ def _prune_and_evaluate_on_val(
 
     from riskaware_pruning.evaluation.evaluate import evaluate_checkpoint, load_model_from_checkpoint
     from riskaware_pruning.pruning.methods import PruningContext
-    from riskaware_pruning.pruning.pipeline import PRUNING_DEVICE, _calibration_batches, dense_checkpoint_path
+    from riskaware_pruning.pruning.pipeline import _calibration_batches, dense_checkpoint_path
     from riskaware_pruning.pruning.registry import get_pruning_method, load_method_config
     from riskaware_pruning.utils.seed import configure_deterministic_evaluation
 
@@ -126,7 +126,7 @@ def _prune_and_evaluate_on_val(
     torch.manual_seed(options.seed)
     checkpoint = dense_checkpoint_path(options.output_root, dataset, model_display)
     model, dense_payload = load_model_from_checkpoint(
-        checkpoint, model_name=model_key, device=PRUNING_DEVICE, use_model_object=False
+        checkpoint, model_name=model_key, device=options.pruning_device, use_model_object=False
     )
     method_config = {**load_method_config(method, options.config_dir), **config_overrides}
     context = PruningContext(
@@ -134,12 +134,13 @@ def _prune_and_evaluate_on_val(
         model_display=model_display,
         model_key=model_key,
         seed=options.seed,
-        device=PRUNING_DEVICE,
+        device=options.pruning_device,
         method_config=method_config,
         calibration_batches=_calibration_batches(dense_payload, options, method_config),
     )
     outcome = get_pruning_method(method)(model, pruning_rate, context)
 
+    outcome.model.to('cpu')  # device-independent checkpoint
     work_dir.mkdir(parents=True, exist_ok=True)
     pruned_checkpoint = work_dir / 'model.pt'
     payload = {

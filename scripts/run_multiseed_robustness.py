@@ -23,7 +23,7 @@ is derived from output_root), which makes cross-seed contamination
 structurally impossible instead of relying on convention.
 
 Seed 42 is never retrained: its existing checkpoints and pruning results
-under the canonical `outputs/` tree are re-validated for protocol equivalence
+under the canonical `outputs/` tree (current protocol only) are re-validated for protocol equivalence
 (see `verify_seed42_reusability`) and reused if consistent.
 
 Usage:
@@ -56,6 +56,7 @@ if str(PROJECT_ROOT) not in sys.path:
 if str(PROJECT_ROOT / 'src') not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / 'src'))
 
+from riskaware_pruning.study import is_current_protocol  # noqa: E402
 from train_all_models import DATASETS, MODELS  # noqa: E402
 
 CANONICAL_SEED = 42
@@ -245,8 +246,8 @@ def verify_seed42_pruning_rows(datasets: list[str], models: list[str], methods: 
                     and r['seed'] == str(CANONICAL_SEED)
                     and abs(float(r.get('pruning_rate', -1) or -1) - sparsity) < 1e-9
                 ]
-                if not matches or matches[0].get('status') != 'completed':
-                    problems.append(f'{dataset}/{model}/{method}: missing/incomplete seed-42 row at sparsity={sparsity}')
+                if not matches or matches[0].get('status') != 'completed' or not is_current_protocol(matches[0]):
+                    problems.append(f'{dataset}/{model}/{method}: missing, incomplete or archived-protocol seed-42 row at sparsity={sparsity}')
     return problems
 
 
@@ -358,6 +359,7 @@ def pruning_complete(seed: int, datasets: list[str], models: list[str], methods:
                     and r['seed'] == str(seed)
                     and abs(float(r.get('pruning_rate', -1) or -1) - sparsity) < 1e-9
                     and r.get('status') == 'completed'
+                    and is_current_protocol(r)
                 ]
                 if not matches:
                     return False

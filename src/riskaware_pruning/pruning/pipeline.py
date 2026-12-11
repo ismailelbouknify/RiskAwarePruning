@@ -57,6 +57,7 @@ from riskaware_pruning.pruning.registry import (
     method_config_filename,
 )
 from riskaware_pruning.pruning.results import DENSE_METHOD, PruningResultStore
+from riskaware_pruning.study import EXPERIMENT_PROTOCOL
 from riskaware_pruning.training.checkpointing import load_checkpoint
 from riskaware_pruning.training.trainer import move_batch_to_device
 from riskaware_pruning.utils.io import ensure_dir, write_json, write_yaml
@@ -78,6 +79,12 @@ class PipelineOptions:
     regenerate_dense_references: bool = False
     config_dir: Path = Path('configs/pruning')
     depgraph_timeout_seconds: float = DEFAULT_DEPGRAPH_TIMEOUT_SECONDS
+    #: Device for importance scoring and masking; None = same as `device`.
+    pruning_device: torch.device | None = None
+
+    def __post_init__(self) -> None:
+        if self.pruning_device is None:
+            self.pruning_device = self.device
 
 
 @dataclass
@@ -212,27 +219,34 @@ def prepare_dense_context(
     return context
 
 
-# Pruning surgery always runs on CPU: it is pure tensor manipulation, produces
-# device-independent pruned checkpoints, and keeps third-party pruning bugs
-# (e.g. torch_pruning device-side asserts) from poisoning the CUDA context that
-# later experiments in this process still need. Evaluation and latency
-# benchmarks then run on the requested device.
-PRUNING_DEVICE = torch.device('cpu')
+# Scoring and masking run on `PipelineOptions.pruning_device` (the evaluation
+# device unless set otherwise). Pruned checkpoints are always saved from CPU
+# tensors so they load anywhere. DepGraph surgery alone stays on CPU: it runs
+# in a spawned subprocess, and torch_pruning's device-side asserts would
+# otherwise poison the parent's CUDA context.
+DEPGRAPH_DEVICE = torch.device('cpu')
+#: Fallback when a method config does not state its calibration budget.
+DEFAULT_CALIBRATION_BATCHES = 32
 
 
-def _load_model_for_pruning(context: DenseContext, options: PipelineOptions) -> tuple[torch.nn.Module, dict[str, Any]]:
+def _pruning_device(method: str, options: PipelineOptions) -> torch.device:
+    return DEPGRAPH_DEVICE if method == 'DepGraph' else options.pruning_device
+
+
+def _load_model_for_pruning(
+    context: DenseContext, options: PipelineOptions, device: torch.device | None = None
+) -> tuple[torch.nn.Module, dict[str, Any]]:
     from riskaware_pruning.evaluation.evaluate import load_model_from_checkpoint
 
-    _ = options
     return load_model_from_checkpoint(
         context.checkpoint_path,
         model_name=context.model_key,
-        device=PRUNING_DEVICE,
+        device=device or options.pruning_device,
         use_model_object=False,
     )
 
 
-def _example_batch(payload: dict[str, Any], options: PipelineOptions) -> dict[str, Any]:
+def _example_batch(payload: dict[str, Any], options: PipelineOptions, device: torch.device | None = None) -> dict[str, Any]:
     loader_settings = resolve_checkpoint_evaluation_settings(payload, require_data_path=True)
     settings = loader_settings['data_settings']
     loader, _ = build_evaluation_loader(
@@ -244,8 +258,7 @@ def _example_batch(payload: dict[str, Any], options: PipelineOptions) -> dict[st
         feature_columns=loader_settings['feature_columns'],
         window_config=loader_settings['window_config'],
     )
-    _ = options
-    return move_batch_to_device(dict(first_batch(loader)), PRUNING_DEVICE)
+    return move_batch_to_device(dict(first_batch(loader)), device or options.pruning_device)
 
 
 def _calibration_batches(payload: dict[str, Any], options: PipelineOptions, method_config: dict[str, Any]) -> list[dict[str, Any]]:
@@ -253,7 +266,7 @@ def _calibration_batches(payload: dict[str, Any], options: PipelineOptions, meth
     the first N batches of the configured chronological split. Defaults to the
     validation split so pruning scores never see test data."""
     split = str(method_config.get('calibration_split', 'val'))
-    num_batches = int(method_config.get('calibration_batches', 8))
+    num_batches = int(method_config.get('calibration_batches', DEFAULT_CALIBRATION_BATCHES))
     loader_settings = resolve_checkpoint_evaluation_settings(payload, require_data_path=True)
     settings = loader_settings['data_settings']
     loader, _ = build_evaluation_loader(
@@ -267,7 +280,7 @@ def _calibration_batches(payload: dict[str, Any], options: PipelineOptions, meth
     )
     batches: list[dict[str, Any]] = []
     for batch in loader:
-        batches.append(move_batch_to_device(dict(batch), PRUNING_DEVICE))
+        batches.append(move_batch_to_device(dict(batch), options.pruning_device))
         if len(batches) >= num_batches:
             break
     if not batches:
@@ -312,6 +325,8 @@ def _save_pruned_checkpoint(
     options: PipelineOptions,
 ) -> Path:
     ensure_dir(out_dir)
+    pruning_device = _pruning_device(outcome.method, options)
+    outcome.model.to('cpu')  # device-independent checkpoint
     pruning_metadata = {
         'pruning_method': outcome.method,
         'mode': outcome.mode,
@@ -319,7 +334,9 @@ def _save_pruned_checkpoint(
         'pruning_rate': rate,
         'target_sparsity': rate,
         'seed': options.seed,
-        'pruning_device': PRUNING_DEVICE.type,
+        'experiment_protocol': EXPERIMENT_PROTOCOL,
+        'pruning_device': pruning_device.type,
+        'calibration_batches': outcome.details.get('calibration_batches'),
         'evaluation_device': options.device.type,
         'dense_checkpoint_path': str(context.checkpoint_path),
         'parameters_before': outcome.parameters_before,
@@ -370,6 +387,8 @@ def _base_row(context: DenseContext, method: str, rate: float, options: Pipeline
         'device': options.device.type,
         'eval_split': EVAL_SPLIT,
         'dense_consistency': context.status,
+        'experiment_protocol': EXPERIMENT_PROTOCOL,
+        'pruning_device': _pruning_device(method, options).type,
         **_dense_metric_columns(context.evaluation),
     }
 
@@ -388,6 +407,7 @@ def expected_pending_row(dataset: str, model_display: str, method: str, rate: fl
         'seed': options.seed,
         'pruning_rate': rate,
         'device': options.device.type,
+        'experiment_protocol': EXPERIMENT_PROTOCOL,
         'status': 'pending',
     }
 
@@ -407,6 +427,7 @@ def dense_result_row(context: DenseContext, options: PipelineOptions, latency_ms
         'seed': options.seed,
         'pruning_rate': 0,
         'device': options.device.type,
+        'experiment_protocol': EXPERIMENT_PROTOCOL,
         'params': evaluation.get('parameter_count'),
         'mse': evaluation.get('mse'),
         'mae': evaluation.get('mae'),
@@ -441,16 +462,17 @@ def run_experiment(
     try:
         configure_deterministic_evaluation()
         torch.manual_seed(options.seed)
-        model, dense_payload = _load_model_for_pruning(context, options)
+        prune_device = _pruning_device(method, options)
+        model, dense_payload = _load_model_for_pruning(context, options, prune_device)
         method_config = load_method_config(method, options.config_dir)
         pruning_context = PruningContext(
             dataset=context.dataset,
             model_display=context.model_display,
             model_key=context.model_key,
             seed=options.seed,
-            device=PRUNING_DEVICE,
+            device=prune_device,
             method_config=method_config,
-            example_batch=_example_batch(dense_payload, options) if method == 'DepGraph' else None,
+            example_batch=_example_batch(dense_payload, options, prune_device) if method == 'DepGraph' else None,
             calibration_batches=(
                 _calibration_batches(dense_payload, options, method_config)
                 if method in CALIBRATION_METHODS
@@ -543,6 +565,7 @@ def run_experiment(
             'energy_kwh_pruned': energy_kwh,
             'co2_kg_pruned': co2_kg,
             'pruned_checkpoint_path': str(pruned_checkpoint),
+            'calibration_batches': outcome.details.get('calibration_batches') or None,
             'note': '; '.join(notes),
             # Method-specific metadata columns (e.g. RiskAwareTaylor's
             # alpha/beta/gamma and stress/downside fractions, or

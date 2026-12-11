@@ -30,6 +30,9 @@ DENSE_METHOD = 'Dense'
 #: final unique-risk method) and the RiskAwareTaylorV1/V2 ablation rows, left
 #: blank for Dense and every other method.
 METHOD_METADATA_FIELDNAMES = [
+    # Every pruning row (blank in archived results):
+    'experiment_protocol',
+    'pruning_device',
     'alpha',
     'beta',
     'gamma',

@@ -9,9 +9,10 @@ calibration batches provided via `PruningContext.calibration_batches`.
 
 from __future__ import annotations
 
+import contextlib
 import random
 from dataclasses import dataclass, field
-from typing import Any, Callable
+from typing import Any, Callable, Iterator
 
 import torch
 from torch import nn
@@ -67,6 +68,20 @@ class PruningOutcome:
 
 def _group_key(group: PrunableGroup) -> tuple[str, int]:
     return (group.module_name, group.group_index)
+
+
+@contextlib.contextmanager
+def _rnn_backward_in_eval(model: nn.Module, device: torch.device) -> Iterator[None]:
+    """Allow RNN gradients in eval mode on CUDA.
+
+    cuDNN RNNs only support backward in training mode, which would re-enable
+    dropout, so recurrent models are scored with PyTorch's native kernels.
+    """
+    if torch.device(device).type == 'cuda' and any(isinstance(m, nn.RNNBase) for m in model.modules()):
+        with torch.backends.cudnn.flags(enabled=False):
+            yield
+    else:
+        yield
 
 
 def _random_scores(groups: list[PrunableGroup], context: PruningContext, pruning_rate: float) -> dict[tuple[str, int], float]:
@@ -150,15 +165,16 @@ def taylor_group_scores(
         parameter.grad = None
     for index, batch in enumerate(context.calibration_batches):
         batch = move_batch_to_device(dict(batch), context.device)
-        prediction = model(batch)
-        target = _target_from_batch(model, batch)
-        if loss_fn is not None:
-            loss = loss_fn(prediction, target)
-        elif sample_weights is None:
-            loss = mse_loss(prediction, target)
-        else:
-            loss = weighted_mse_loss(prediction, target, sample_weights[index].to(prediction.device))
-        (loss / len(context.calibration_batches)).backward()
+        with _rnn_backward_in_eval(model, context.device):
+            prediction = model(batch)
+            target = _target_from_batch(model, batch)
+            if loss_fn is not None:
+                loss = loss_fn(prediction, target)
+            elif sample_weights is None:
+                loss = mse_loss(prediction, target)
+            else:
+                loss = weighted_mse_loss(prediction, target, sample_weights[index].to(prediction.device))
+            (loss / len(context.calibration_batches)).backward()
 
     parameters = dict(model.named_parameters())
     scores: dict[tuple[str, int], float] = {}
@@ -214,6 +230,7 @@ def _prune_by_scores(
             'selection_budget': 'parameter_matched',
             'zeroed_parameter_count': zeroed,
             'keep_at_least_one_group_per_module': keep_one,
+            'calibration_batches': len(context.calibration_batches or []),
             'selected_modules': sorted({group.module_name for group in selected}),
         },
     )

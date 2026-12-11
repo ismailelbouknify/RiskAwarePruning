@@ -109,7 +109,7 @@ SUMMARY_FIELDS = [
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--seed', type=int, default=42)
-    parser.add_argument('--device', default='cpu', help='cpu or cuda (CUDA needs CUBLAS_WORKSPACE_CONFIG=:4096:8).')
+    parser.add_argument('--device', default='cuda', help='Pruning and evaluation device (CUDA needs CUBLAS_WORKSPACE_CONFIG=:4096:8).')
     parser.add_argument('--dataset', default='SP500')
     parser.add_argument('--models', nargs='+', default=[display for display, _ in MODELS])
     parser.add_argument('--pruning_rate', type=float, default=0.2)
@@ -171,14 +171,14 @@ def _prune_and_evaluate(
     from riskaware_pruning.evaluation.evaluate import evaluate_checkpoint, load_model_from_checkpoint
     from riskaware_pruning.evaluation.latency import benchmark_checkpoint_latency_pair
     from riskaware_pruning.pruning.methods import PruningContext
-    from riskaware_pruning.pruning.pipeline import PRUNING_DEVICE, _calibration_batches
+    from riskaware_pruning.pruning.pipeline import _calibration_batches
     from riskaware_pruning.pruning.registry import get_pruning_method, load_method_config
     from riskaware_pruning.utils.seed import configure_deterministic_evaluation
 
     configure_deterministic_evaluation()
     torch.manual_seed(options.seed)
     model, dense_payload = load_model_from_checkpoint(
-        dense_checkpoint, model_name=model_key, device=PRUNING_DEVICE, use_model_object=False
+        dense_checkpoint, model_name=model_key, device=options.pruning_device, use_model_object=False
     )
     method_config = {**load_method_config(METHOD, options.config_dir), **config_overrides}
     context = PruningContext(
@@ -186,12 +186,13 @@ def _prune_and_evaluate(
         model_display=model_display,
         model_key=model_key,
         seed=options.seed,
-        device=PRUNING_DEVICE,
+        device=options.pruning_device,
         method_config=method_config,
         calibration_batches=_calibration_batches(dense_payload, options, method_config),
     )
     outcome = get_pruning_method(METHOD)(model, args.pruning_rate, context)
 
+    outcome.model.to('cpu')  # device-independent checkpoint
     work_dir.mkdir(parents=True, exist_ok=True)
     pruned_checkpoint = work_dir / 'model.pt'
     payload = {

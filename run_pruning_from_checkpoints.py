@@ -7,12 +7,13 @@ consistency; on success every requested (method, pruning_rate) is pruned,
 evaluated on the full test split, and recorded in
 `outputs/all_model_results_pruning.csv` plus the legacy raw CSVs and reports.
 
-CPU (`--device cpu`) is the recommended device for final paper-quality
-results. CUDA is supported but `CUBLAS_WORKSPACE_CONFIG=:4096:8` must be
-exported before Python starts, and dense references are device-specific.
+Scoring, masking, evaluation and profiling run on the GPU by default
+(`--device cuda`); `--pruning_device` overrides the device for scoring and
+masking only. `CUBLAS_WORKSPACE_CONFIG=:4096:8` must be exported before Python
+starts, and dense references are device-specific.
 
 Example:
-    python run_pruning_from_checkpoints.py --seed 42 --device cpu \
+    python run_pruning_from_checkpoints.py --seed 42 --device cuda \
         --datasets SP500 --models TimeMixer \
         --methods Random Magnitude LAMP Taylor RiskAwareTaylor \
         --pruning_rates 0.2 --latency_repeats 100 --no_energy
@@ -52,7 +53,8 @@ CUDA_DETERMINISM_WARNING = (
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--seed', type=int, default=42)
-    parser.add_argument('--device', default='cpu', help='cpu (recommended for final results) or cuda.')
+    parser.add_argument('--device', default='cuda', help='Evaluation and profiling device: cuda (study protocol) or cpu.')
+    parser.add_argument('--pruning_device', default=None, help='Device for scoring and masking (default: same as --device).')
     parser.add_argument('--datasets', nargs='+', default=['SP500'])
     parser.add_argument('--models', nargs='+', default=[display for display, _ in MODELS])
     parser.add_argument(
@@ -121,20 +123,14 @@ def main() -> int:
 
     args = parse_args()
 
-    import torch
+    from riskaware_pruning.utils.device import gpu_description, resolve_run_devices
 
-    from riskaware_pruning.utils.device import require_cuda_determinism_env, resolve_device
-
-    device = resolve_device(args.device)
-    if device.type == 'cuda':
-        print(f'CUBLAS_WORKSPACE_CONFIG={os.environ.get("CUBLAS_WORKSPACE_CONFIG")!r}')
-        try:
-            require_cuda_determinism_env(device)
-        except RuntimeError as exc:
-            print(f'WARNING: {CUDA_DETERMINISM_WARNING}')
-            raise SystemExit(str(exc)) from exc
-        if not torch.cuda.is_available():
-            raise SystemExit('CUDA device requested but torch.cuda.is_available() is False.')
+    print(f'CUBLAS_WORKSPACE_CONFIG={os.environ.get("CUBLAS_WORKSPACE_CONFIG")!r}')
+    try:
+        device, pruning_device = resolve_run_devices(args.device, args.pruning_device)
+    except RuntimeError as exc:
+        print(f'WARNING: {CUDA_DETERMINISM_WARNING}')
+        raise SystemExit(str(exc)) from exc
 
     from riskaware_pruning.pruning.pipeline import PipelineOptions, expected_pending_row, prepare_dense_context, run_model
     from riskaware_pruning.pruning.report import generate_pruning_reports
@@ -160,20 +156,15 @@ def main() -> int:
         regenerate_dense_references=args.regenerate_dense_references,
         config_dir=PROJECT_ROOT / 'configs' / 'pruning',
         depgraph_timeout_seconds=args.depgraph_timeout_seconds,
+        pruning_device=pruning_device,
     )
 
     print(
-        f'Pruning run: seed={args.seed} device={device.type} datasets={[d for d, _ in datasets]} '
+        f'Pruning run: seed={args.seed} device={device.type} pruning_device={pruning_device.type} gpu={gpu_description(device)!r} datasets={[d for d, _ in datasets]} '
         f'models={[m for m, _ in models]} methods={methods} rates={rates} '
         f'energy={"on" if options.measure_energy else "off"} verify_only={args.verify_only} '
         f'depgraph_timeout={options.depgraph_timeout_seconds:g}s'
     )
-    if device.type == 'cuda':
-        print(
-            'Note: CPU is the recommended device for final paper-quality results; CUDA results are '
-            'only comparable against CUDA-generated dense references.'
-        )
-
     if args.verify_only:
         failures = 0
         for dataset_display, _ in datasets:

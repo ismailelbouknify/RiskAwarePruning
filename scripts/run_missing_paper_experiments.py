@@ -67,6 +67,8 @@ if str(PROJECT_ROOT) not in sys.path:
 if str(PROJECT_ROOT / 'src') not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT / 'src'))
 
+from riskaware_pruning.study import is_current_protocol  # noqa: E402
+
 MAIN_CSV = PROJECT_ROOT / 'outputs' / 'all_model_results_pruning.csv'
 LOG_PATH = PROJECT_ROOT / 'outputs' / 'logs' / 'missing_paper_experiments.jsonl'
 JOBS_DIR = PROJECT_ROOT / 'jobs' / 'generated'
@@ -116,6 +118,7 @@ def _is_complete(rows: list[dict[str, str]], dataset: str, model: str, method: s
             and row.get('pruning_rate', '').strip() in (rate_str, str(rate))
             and row.get('seed', '').strip() == seed_str
             and row.get('status') == 'completed'
+            and is_current_protocol(row)
         ):
             return True
     return False

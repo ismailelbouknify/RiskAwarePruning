@@ -6,7 +6,7 @@ allow_budget_overshoot: false
 max_budget_overshoot_fraction: 0.02
 
 calibration_split: val  # never the test split: pruning scores must not see test data
-calibration_batches: 32  # drop to 16 if memory is an issue
+calibration_batches: 32  # as taylor.yaml; all available if fewer (24 on S&P 500)
 
 score_type: unique_risk_aware_abs_weight_times_gradient
 score_normalization: rank

@@ -1,10 +1,9 @@
 """Taylor-Matched: the predictive term of RiskAwareTaylor alone (matched baseline).
 
-The stored `Taylor` baseline differs from `RiskAwareTaylor` in more than the
-risk terms: it uses 8 calibration batches (`configs/pruning/taylor.yaml`) and
-the squared first-order term `sum((theta * grad)^2)`, while RiskAwareTaylor
-uses 32 batches and `sum(|theta * grad|)` followed by rank normalization.
-`Taylor-Matched` removes every one of those differences so that
+The `Taylor` baseline uses RiskAwareTaylor's calibration batches but differs in
+more than the risk terms: it aggregates the squared first-order term
+`sum((theta * grad)^2)`, while RiskAwareTaylor uses `sum(|theta * grad|)`
+followed by rank normalization. `Taylor-Matched` removes that difference so that
 `RiskAwareTaylor - Taylor-Matched` isolates the risk-aware contribution:
 
 - same dense checkpoint and pruning groups (`_discover`, same min-groups rule);

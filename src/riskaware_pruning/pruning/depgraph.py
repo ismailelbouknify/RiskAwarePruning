@@ -202,7 +202,7 @@ def prune_depgraph_with_timeout(
     torch_pruning's dependency tracing hangs on some models inside loops that
     never return to the interpreter, so neither `signal.alarm` nor a watchdog
     thread can interrupt it; only killing the process works. Surgery is pure
-    CPU tensor manipulation (see `PRUNING_DEVICE` in the pipeline), so a
+    CPU tensor manipulation (see `DEPGRAPH_DEVICE` in the pipeline), so a
     'spawn' child never touches the parent's CUDA context. The timeout covers
     the whole subprocess including interpreter startup and torch import.
 

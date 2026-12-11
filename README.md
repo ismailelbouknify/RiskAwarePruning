@@ -116,15 +116,15 @@ python train_all_models.py --seed 42 --epochs 100 --patience 10 --batch_size 32 
     --datasets SP500 BTCUSD
 
 # 2. One-shot pruning + test evaluation of the main methods at 20% parameter sparsity
-python run_pruning_from_checkpoints.py --seed 42 --device cpu --datasets SP500 BTCUSD \
+CUBLAS_WORKSPACE_CONFIG=:4096:8 python run_pruning_from_checkpoints.py --seed 42 --device cuda --datasets SP500 BTCUSD \
     --methods Random Magnitude LAMP Taylor RiskAwareTaylor --pruning_rates 0.2 \
     --latency_repeats 100 --no_energy
 
 # Single model / method
-python scripts/prune.py --dataset SP500 --model TimeMixer --method RiskAwareTaylor --pruning_rate 0.2
+CUBLAS_WORKSPACE_CONFIG=:4096:8 python scripts/prune.py --dataset SP500 --model TimeMixer --method RiskAwareTaylor --pruning_rate 0.2
 
 # 3. Physical realization of the selected groups and efficiency profiling
-python scripts/physical_realization.py --datasets SP500 BTCUSD
+CUBLAS_WORKSPACE_CONFIG=:4096:8 python scripts/physical_realization.py --datasets SP500 BTCUSD
 python scripts/benchmark_latency.py --help
 python scripts/benchmark_flops.py --help
 python scripts/benchmark_energy.py --help
@@ -136,12 +136,14 @@ python scripts/generate_pruning_report.py
 
 Pruning always starts from a saved dense checkpoint. Before pruning, the dense model is re-evaluated and
 compared with a stored device-specific dense reference (`outputs/reports/dense_references/`; created on
-first use). For CUDA, export `CUBLAS_WORKSPACE_CONFIG=:4096:8` before starting Python.
+first use). CUDA runs need `CUBLAS_WORKSPACE_CONFIG=:4096:8` in the environment before Python starts.
 
-**CPU/GPU usage.** For the archived manuscript results, dense training and test-set evaluation ran on CUDA.
-Pruning (scoring and masking) always runs on CPU. Physical realization runs on CPU, as do statistical
-inference and benchmarks. `run_pruning_from_checkpoints.py` defaults to CPU evaluation; pass `--device cuda`
-to match the archived evaluation device.
+**Device protocol.** Training, importance scoring, pruning, evaluation and efficiency profiling run on an NVIDIA
+GPU (Tesla V100-SXM2-32GB in the study) with `--device cuda`, the default. `--pruning_device cpu` moves only
+scoring and masking to the CPU. `benchmark_pruning_runtime.py run` times every criterion on the GPU. Pruned
+checkpoints are saved from CPU tensors and load on any device; results record the pruning device. Statistical
+inference and forecasting benchmarks run on CPU. Recurrent models (LSTM, TFT) are scored without cuDNN, because
+cuDNN cannot compute RNN gradients in evaluation mode.
 
 Physical realization accepts a model only if masked and physical outputs are finite and agree to within
 `1e-5` over the **entire test set**.
@@ -160,11 +162,13 @@ Physical realization accepts a model only if masked and physical outputs are fin
 | Groups | `min_groups_per_module = 2`, keep at least one group per module |
 | Budget | parameter-matched, sparsity 0.2 |
 
-**Calibration budgets.** Taylor uses 8 validation batches of 32 (`configs/pruning/taylor.yaml`), as in the
-archived experiments. RiskAwareTaylor, PredictiveOnly (`lambda_unique_risk = 0`), Weighted-risk and
-Taylor-Matched use up to 32 batches. The S&P 500 validation split provides only 24, so 24 are used there;
-BTC-USD uses all 32. Taylor and RiskAwareTaylor therefore differ in calibration budget and in the Taylor
-transform (squared vs absolute). PredictiveOnly is the comparator that isolates the risk term.
+**Calibration budget.** Taylor, RiskAwareTaylor, PredictiveOnly (`lambda_unique_risk = 0`), Weighted-risk and
+Taylor-Matched all use up to 32 chronological validation batches of size 32. The S&P 500 validation split provides
+24, so 24 are used there; BTC-USD uses 32. Taylor and RiskAwareTaylor still differ in the Taylor transform (squared
+vs absolute), so PredictiveOnly remains the comparator that isolates the risk term.
+
+**Archived results used different settings** (Taylor with 8 batches, pruning on CPU). They are not comparable with
+runs of the current code; see [`REPRODUCIBILITY.md`](REPRODUCIBILITY.md#archived-results).
 
 Dense training uses MSE, Adam with learning rate `1e-4`, batch size
 32, up to 100 epochs with early stopping (patience 10) on validation MSE.
@@ -189,6 +193,9 @@ Dense training uses MSE, Adam with learning rate `1e-4`, batch size
 | Prediction-loss inference (18 hypotheses per dataset) | `scripts/prediction_loss_inference.py` |
 | Financial-diagnostic inference (60 hypotheses per dataset) | `scripts/financial_diagnostic_inference.py` |
 | Forecasting benchmarks | `scripts/forecast_benchmarks.py` |
+| Prediction-loss LaTeX tables (relative differences, block-length sensitivity) | `scripts/build_inference_tables.py` |
+| Robustness, size-matched and stress-conditional tables and figures | `scripts/robustness_analysis.py` |
+| Dataset and 20%-sparsity result figures | `scripts/plot_data_and_results.py` |
 | Aggregates and figures | `scripts/build_paper_aggregates.py`, `scripts/plot_paper_figures.py` |
 
 Every script documents its inputs, outputs and options in its module docstring and `--help`. The
@@ -212,9 +219,41 @@ python scripts/prediction_loss_inference.py
 python scripts/financial_diagnostic_inference.py
 python scripts/forecast_benchmarks.py
 
+# 3. Tables
+python scripts/build_inference_tables.py
+
 # Benchmarks alone need only the processed data, not trained networks
 python scripts/forecast_benchmarks.py --benchmarks_only
 ```
+
+### Robustness and size-matched comparisons
+
+These runs use separate output roots. Each pruning root needs the dense checkpoints of its seed, for example
+through a symbolic link. For seed 42 (seeds 123 and 2026 link `outputs/multiseed_runs/seed_{seed}/checkpoints`):
+
+```bash
+export CUBLAS_WORKSPACE_CONFIG=:4096:8
+for group in matched robustness; do
+    root=outputs/statistical_analysis/pruning/$group/seed_42
+    mkdir -p $root && ln -s "$PWD/outputs/checkpoints" $root/checkpoints
+done
+python run_pruning_from_checkpoints.py --seed 42 --pruning_rates 0.2 --no_energy \
+    --output_root outputs/statistical_analysis/pruning/matched/seed_42 --methods Taylor-Matched
+python run_pruning_from_checkpoints.py --seed 42 --pruning_rates 0.2 --no_energy \
+    --output_root outputs/statistical_analysis/pruning/robustness/seed_42 \
+    --methods RiskAwareTaylor-{DQ0.05,DQ0.10,DQ0.30,K5,K10,K50,K100,RawPnL}
+
+# Size-matched dense models (repeat for BTCUSD with configs/model/size_matched/btcusd)
+python scripts/size_matched_dense_models.py   # needs scripts/physical_realization.py results
+python train_all_models.py --seed 42 --device cuda --datasets SP500 --models TimeMixer Informer LSTM \
+    --model_config_dir configs/model/size_matched/sp500 \
+    --output_root outputs/statistical_analysis/train_small/SP500/seed_42
+
+python scripts/collect_predictions.py --device cuda
+python scripts/robustness_analysis.py --device cuda
+```
+
+### Inference protocol
 
 Protocol: circular moving-block bootstrap with 5,000 replications; block length 20 (primary), with 5, 10
 and 40 as sensitivity. Each replication uses one set of block indices for all architectures, seeds, methods
